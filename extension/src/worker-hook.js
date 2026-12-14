@@ -9,15 +9,16 @@ function createWorkerHook(options) {
   let enabled = options.enabled !== false;
 
   // If ads come back, Twitch has probably started putting them in these too: this list is the first thing to update.
-  // Tried in this order. PS4 comes first because it never starts an ad break itself, see keepReading. The others do, and
-  // their break then also goes to a PS4 session that is read for the first time (checked 14 Dec 2026).
+  // Tried in this order. The first two wait for the next ad, see keepReading. Both are PS4, because that never starts an ad
+  // break itself. The others do, so as a spare they often have an ad too: on 14 Dec 2026 that was 15 of 48, and 0 of 24 PS4.
   const SESSION_TYPES = [
-    { playerType: 'site', platform: 'ps4' },
-    { playerType: 'site', platform: 'ps5' },
-    { playerType: 'embed', platform: 'web' },
-    { playerType: 'popout', platform: 'web' },
+    { name: 'ps4', playerType: 'site', platform: 'ps4' },
+    { name: 'ps4-spare', playerType: 'site', platform: 'ps4' },
+    { name: 'ps5', playerType: 'site', platform: 'ps5' },
+    { name: 'embed', playerType: 'embed', platform: 'web' },
+    { name: 'popout', playerType: 'popout', platform: 'web' },
   ];
-  const LAST_RESORT = { playerType: 'autoplay', platform: 'android' }; // 360p at most
+  const LAST_RESORT = { name: 'autoplay', playerType: 'autoplay', platform: 'android' }; // 360p at most
   const CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko'; // Twitch's public website id, the same for everyone
   const TOKEN_QUERY = `query PlaybackAccessToken_Template($login: String!, $isLive: Boolean!, $vodID: ID!, $isVod: Boolean!, $playerType: String!, $platform: String!) {
     streamPlaybackAccessToken(channelName: $login, params: {platform: $platform, playerBackend: "mediaplayer", playerType: $playerType}) @include(if: $isLive) { value signature }
@@ -27,8 +28,9 @@ function createWorkerHook(options) {
   const REQUEST_TIMEOUT_MS = 3000;
   const SEARCH_TIMEOUT_MS = 4000; // the player is waiting for its playlist all this time
   const RETRY_MS = 6000; // pause between searches once no ad-free session was found
-  const FIRST_READ_MS = 2000; // how long a stream may start later to have the second session read first
-  const KEEP_READING_MS = 30_000; // how often the waiting session is read between ads, see keepReading
+  const FIRST_READ_MS = 2000; // how long a stream may start later to have the waiting sessions read first
+  const HEAD_START_MS = 1000; // how long a session may take before the next ones are asked as well
+  const KEEP_READING_MS = 30_000; // how often the waiting sessions are read between ads, see keepReading
   const SAVED_MS = 120_000; // how long after its last reading a saved session is used again: longer than a break lasts
   const HOLD_MS = 6000; // repeat the last good playlist this long if the second session has a hiccup
   const RETURN_SEGMENTS = 6; // live segments a session needs after an ad before it can be played again
@@ -38,8 +40,8 @@ function createWorkerHook(options) {
 
   const players = []; // one per master playlist the page loads
   const playlists = new Map(); // playlist URL -> { player, variant }
-  // The second session of each channel, so that a player that is loaded again in the middle of a break can go on with it.
-  const savedSessions = new Map(saved.map((session) => [session.channel, session])); // channel -> { channel, at, variants }
+  // The waiting sessions of each channel, so that a player that is loaded again in the middle of a break can go on with them.
+  const savedSessions = new Map(saved.map((entry) => [entry.channel, entry])); // channel -> { channel, at, sessions }
 
   const request = (url, init) =>
     fetch(url, { credentials: 'omit', ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
@@ -89,7 +91,7 @@ function createWorkerHook(options) {
       if (!variant) return null;
       const response = await request(variant.url);
       if (!response.ok) throw new Error(`playlist answered ${response.status}`);
-      const model = tools.parseMedia(await response.text(), `${type.playerType}/${type.platform}`);
+      const model = tools.parseMedia(await response.text(), type.name);
       const from = tools.liveTailStart(model);
       const usable = model.segments.length > 0 && (from === 0 || model.segments.length - from >= RETURN_SEGMENTS);
       return usable ? { type, model, from } : null;
@@ -102,17 +104,26 @@ function createWorkerHook(options) {
   // What counts is when a session's playlist is read for the first time. The player's first read starts an ad break for
   // this viewer on this channel, and for about a minute every session that is read for the first time gets it as well.
   // A session that was read before that stays free of it, and later on it is not given the mid-rolls either.
-  // So the second session is read once before the player gets to read anything, and now and then after that.
-  // Measured on 14 Dec 2026: during a break, 4 of 4 sessions read just before it had no ad, and all the others had it.
+  // So two sessions are read once before the player gets to read anything, and now and then after that. The second one
+  // is a spare: now and then a waiting session gets an ad of its own, and one that is opened only then often has it too.
+  // Measured on 14 Dec 2026, during 3 breaks on 8 computers: 0 of 192 waiting sessions had an ad, and 48 of 168 new ones.
+  function waitingTypes(player) {
+    const first = player.goodType ?? SESSION_TYPES[0];
+    return [first, SESSION_TYPES.find((type) => type !== first)];
+  }
+
   async function keepReading(player) {
     if (now() - player.lastKeptAt < KEEP_READING_MS) return;
     player.lastKeptAt = now();
-    const type = player.goodType ?? SESSION_TYPES[0];
-    const variants = await session(player, type);
-    if (!variants) return;
-    const found = await readSession(player, type, variants[0]); // any quality will do: the ad belongs to the session
-    if (!found || type !== SESSION_TYPES[0]) return;
-    const current = { channel: player.channel, at: now(), variants: await session(player, type) };
+    const sessions = {};
+    const read = async (type) => {
+      const variants = await session(player, type);
+      // Any quality will do: the ad belongs to the session.
+      if (variants && (await readSession(player, type, variants[0]))) sessions[type.name] = await session(player, type);
+    };
+    await Promise.all(waitingTypes(player).map(read));
+    if (!Object.keys(sessions).length) return;
+    const current = { channel: player.channel, at: now(), sessions };
     savedSessions.set(player.channel, current);
     onSession(current);
   }
@@ -125,15 +136,24 @@ function createWorkerHook(options) {
 
   async function findAdFree(player, wanted) {
     if (now() < player.searchAgainAt) return null;
-    const read = (type) => readSession(player, type, wanted);
+    const firstOf = (answers) => Promise.any(answers.map((answer) => answer.then((result) => result ?? Promise.reject()))).catch(() => null);
     const search = async () => {
-      const first = player.goodType ?? SESSION_TYPES[0];
-      const found = await read(first);
-      if (found) return found;
-      // Take the first answer without an ad, so that one slow session cannot hold up the others.
-      const others = SESSION_TYPES.filter((type) => type !== first);
-      const answers = others.map((type) => read(type).then((result) => result ?? Promise.reject()));
-      return Promise.any(answers).catch(() => read(LAST_RESORT));
+      const waiting = waitingTypes(player);
+      const others = SESSION_TYPES.filter((type) => !waiting.includes(type));
+      const answers = [];
+      const ask = (types) => answers.push(...types.map((type) => readSession(player, type, wanted)));
+      // A new session of the first type, in place of the one that has an ad. Unlike the others, PS4 does not start with one.
+      const renew = () => {
+        player.sessions.delete(waiting[0]);
+        ask([waiting[0]]);
+      };
+      // The next step is taken when there is no answer without an ad, or none at all for a while.
+      for (const step of [() => ask([waiting[0]]), () => ask([waiting[1]]), renew, () => ask(others)]) {
+        step();
+        const found = await atMost(HEAD_START_MS, firstOf(answers));
+        if (found) return found;
+      }
+      return (await firstOf(answers)) ?? readSession(player, LAST_RESORT, wanted);
     };
     const found = await atMost(SEARCH_TIMEOUT_MS, search());
     if (found) player.goodType = found.type;
@@ -143,13 +163,13 @@ function createWorkerHook(options) {
 
   function createPlayer(url, login) {
     const channel = decodeURIComponent(login).toLowerCase();
-    const { at, variants } = savedSessions.get(channel) ?? {};
-    const isFresh = now() - at < SAVED_MS;
+    const { at, sessions = {} } = savedSessions.get(channel) ?? {};
+    const waiting = now() - at < SAVED_MS ? SESSION_TYPES.filter((type) => sessions[type.name]) : [];
     return {
       channel,
       masterUrl: url,
       variants: [],
-      sessions: new Map(isFresh ? [[SESSION_TYPES[0], Promise.resolve(variants)]] : []), // type -> promise of its variants
+      sessions: new Map(waiting.map((type) => [type, Promise.resolve(sessions[type.name])])), // type -> promise of its variants
       goodType: null,
       searchAgainAt: 0,
       lastKeptAt: -Infinity,
@@ -177,7 +197,9 @@ function createWorkerHook(options) {
   // Returns { target, canStay }: the best such quality, and whether the player can stay at the one it asks for now.
   // Returns null if the second session has every quality.
   async function qualityForAd(player, wanted) {
-    const variants = await session(player, player.goodType ?? SESSION_TYPES[0]);
+    // Before the first ad it is not known which session will be used, but the waiting ones have the same qualities.
+    const openings = (player.goodType ? [player.goodType] : waitingTypes(player)).map((type) => session(player, type));
+    const variants = await Promise.any(openings.map((opening) => opening.then((found) => found ?? Promise.reject()))).catch(() => null);
     if (!variants) return null;
     const own = player.variants.filter(({ height }) => height > 0);
     const shared = own.filter((variant) => tools.pickVariant(variants, variant));
@@ -253,6 +275,7 @@ function createWorkerHook(options) {
       if (backup) {
         if (player.showing !== 'backup') onBlocked();
         player.showing = 'backup';
+        keepReading(player); // a break can last for minutes, and the spare has to stay ready
         return serve(backup.model, backup.from);
       }
       const { last } = player;

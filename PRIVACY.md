@@ -14,7 +14,7 @@ Two things, in your browser's own extension storage:
 
 They never leave your browser. Removing the extension deletes them.
 
-And one thing in the Twitch tab itself, for as long as that tab is open: the addresses of the second copy of the stream
+And one thing in the Twitch tab itself, for as long as that tab is open: the addresses of the extra copies of the stream
 (explained below) for the last five channels you opened in it, so that it still works after a reload. Twitch made those
 addresses for you, and they can contain your IP address. They are only used to contact Twitch, and closing the tab deletes them.
 
@@ -23,8 +23,9 @@ addresses for you, and they can contain your IP address. They are only used to c
 AdParry only runs on `www.twitch.tv` and only contacts Twitch (`gql.twitch.tv`, `usher.ttvnw.net` and Twitch's video
 servers under `ttvnw.net`).
 
-While you watch a live stream, it asks Twitch for a second copy of that same stream, to have something to play during an ad.
-The request holds the name of the channel you are already watching. It is sent without your login and your cookies. As with
+While you watch a live stream, it asks Twitch for extra copies of that same stream, to have something to play during an ad:
+two to begin with, and a few more if those have an ad too. The requests hold the name of the channel you are already watching.
+They are sent without your login and your cookies. As with
 anything your browser loads, Twitch sees your IP address.
 
 What Twitch does with the data it receives is described in

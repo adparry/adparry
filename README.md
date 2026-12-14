@@ -72,7 +72,8 @@ anonymous session of the same stream. When an ad starts in yours, the player get
 When the ad is over, it goes back to your own.
 
 The order matters. Opening a stream starts an ad break, and every session that Twitch sees for the first time during that
-break gets the ad too. So AdParry opens the second session just before your own, which takes about a third of a second.
+break gets the ad too. So AdParry opens the second session just before your own, which takes about a third of a second. It
+opens a spare as well, because now and then the second session gets an ad of its own.
 
 The code is small, has no dependencies and is not minified, so you can read all of it:
 

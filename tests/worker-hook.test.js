@@ -9,15 +9,17 @@ const { createViewer } = require('./viewer.js');
 
 const MASTER = 'https://usher.ttvnw.net/api/v2/channel/hls/somechannel.m3u8?sig=mine&token=mine&supported_codecs=h264&parent_domains=x';
 
-// Twitch with one viewer. `ads` are the viewer's own ads, `backupAds` what each backup platform gets. With `freshAds`, every
+// Twitch with one viewer. `ads` are the viewer's own ads, `backupAds` what each backup platform gets, or one session of it:
+// they are numbered, so `ps4-1` is the first PS4 session that was opened. With `freshAds`, every
 // backup session starts with an ad of that many segments, counted from the first time its playlist is read. With
-// `joinsBreak`, a backup session gets the viewer's ads unless it was read before the viewer's own session was.
+// `joinsBreak`, a backup session gets the viewer's ads unless it was read before the viewer's own session was. One that was
+// read in time still gets its `backupAds`.
 // `before` is the outcome of an earlier visit: the page was loaded again, and Twitch still remembers that visit.
 async function watch({ ads = [], backupAds = {}, freshAds = 0, joinsBreak = false, from = 5000, polls = 60, fmp4 = false, down = () => false, slow = () => false, expired = () => false, at = {}, ownVariants, quality = () => '1080p60', enabled = true, page, before, master: masterUrl = MASTER }) {
   // `page` stands in for the page's side of a quality change: the viewer watches `page.quality`.
   // With `page.auto` it starts at 360p and goes to 1440p at once, or as high as `page.ceiling`. As recorded, Auto only
   // looks at its ceiling between two requests: one that is not answered keeps it waiting.
-  const state = { head: from, clock: before?.clock ?? 0, blocked: 0, requests: [], moves: [], hows: [], firstRead: { ...before?.firstRead }, ownRead: Boolean(before), saved: before?.saved ?? [] };
+  const state = { head: from, clock: before?.clock ?? 0, blocked: 0, requests: [], moves: [], hows: [], firstRead: { ...before?.firstRead }, ownRead: Boolean(before), saved: before?.saved ?? [], opened: { ...before?.opened } };
   let moved = () => {};
   const setQuality = ({ master: url, id, how }) => {
     assert.equal(url, masterUrl);
@@ -38,12 +40,13 @@ async function watch({ ads = [], backupAds = {}, freshAds = 0, joinsBreak = fals
     const url = String(input);
     state.requests.push({ url, init });
     if (down(url, state)) throw new TypeError('network down');
-    if (slow(url)) return new Promise(() => {});
+    if (slow(url, { init })) return new Promise((_, reject) => setTimeout(reject, 3000, new Error('timed out')));
     if (expired(url, state)) return new Response('gone', { status: 404 });
     if (url.startsWith('https://gql.twitch.tv/')) {
       const { variables } = JSON.parse(init.body);
-      const name = variables.platform === 'web' ? variables.playerType : variables.platform;
-      if (joinsBreak) delete state.firstRead[name]; // a new session
+      const platform = variables.platform === 'web' ? variables.playerType : variables.platform;
+      state.opened[platform] = (state.opened[platform] ?? 0) + 1;
+      const name = `${platform}-${state.opened[platform]}`;
       return Response.json({ data: { streamPlaybackAccessToken: { value: name, signature: 's' } } });
     }
     if (url.startsWith('https://usher.')) {
@@ -52,14 +55,15 @@ async function watch({ ads = [], backupAds = {}, freshAds = 0, joinsBreak = fals
     }
     const [session, file] = url.slice(host.length + 1).split('/');
     let joined = session === 'own' ? from : from - 40;
-    let sessionAds = session === 'own' ? ads : (backupAds[session] ?? []);
+    const itsAds = backupAds[session] ?? backupAds[session.split('-')[0]] ?? [];
+    let sessionAds = session === 'own' ? ads : itsAds;
     if (freshAds && session !== 'own') {
       state.firstRead[session] ??= state.head;
       joined = state.firstRead[session];
       sessionAds = [[joined, joined + freshAds]];
     }
     if (session === 'own') state.ownRead = true;
-    else if (joinsBreak) sessionAds = (state.firstRead[session] ??= state.ownRead ? 'late' : 'early') === 'late' ? ads : [];
+    else if (joinsBreak) sessionAds = (state.firstRead[session] ??= state.ownRead ? 'late' : 'early') === 'late' ? ads : itsAds;
     return new Response(media({ session, id: file.replace('.m3u8', ''), head: state.head, joined, ads: sessionAds, fmp4 }));
   };
   const onSession = (session) => (state.saved = JSON.parse(JSON.stringify([session])));
@@ -133,15 +137,45 @@ test('a pre-roll is replaced when sessions that are read too late get the same a
   }
 });
 
+// Recorded on 14 Dec 2026: PS4 was read in time and had no ad, until a break of its own began 13 seconds into the pre-roll.
+// By then every session that was read for the first time had an ad as well.
+test('a pre-roll is replaced when the second session gets an ad halfway through', async () => {
+  const { viewer, state, adsPlayed } = await watch({ ads: PRE_ROLL, joinsBreak: true, backupAds: { 'ps4-1': [[5007, 5023]] } });
+  assert.equal(adsPlayed, 0);
+  viewer.assertSeamless();
+  assert.equal(state.blocked, 1);
+});
+
+test('a pre-roll is replaced when the second session does not answer', { timeout: 20_000 }, async () => {
+  const opening = (url) => url.startsWith('https://usher.') && url.includes('token=ps4-1');
+  const reading = (url) => url.includes('/ps4-1/');
+  const at1440p = { ownVariants: WITH_1440P, page: { wish: '1440p60' }, fmp4: true };
+  for (const extra of [{ slow: opening }, { slow: reading }, { slow: opening, ...at1440p }]) {
+    const { viewer, state, adsPlayed } = await watch({ ads: PRE_ROLL, joinsBreak: true, polls: 30, ...extra });
+    assert.equal(adsPlayed, 0);
+    viewer.assertSeamless();
+    assert.equal(state.blocked, 1);
+  }
+});
+
+// Recorded on 14 Dec 2026: an ad break that begins in the first seconds of a stream can reach every session already opened.
+test('a mid-roll that both waiting sessions get is replaced by a new session', async () => {
+  const { viewer, state, adsPlayed } = await watch({ ads: MID_ROLL, backupAds: { 'ps4-1': MID_ROLL, 'ps4-2': MID_ROLL } });
+  assert.equal(adsPlayed, 0);
+  viewer.assertSeamless();
+  assert.equal(state.blocked, 1);
+  assert.ok(!state.requests.some(({ url }) => url.includes('/ps5-')), 'no need for another type');
+});
+
 // Twitch links the requests of one viewing session by this id.
 test('the second session has a play session id of its own', async () => {
   const { state } = await watch({ ads: MID_ROLL, master: `${MASTER}&play_session_id=mine0000` });
   const opened = state.requests.filter(({ url }) => url.startsWith('https://usher.') && !url.includes('token=mine'));
-  assert.ok(opened.length >= 1);
+  assert.ok(opened.length >= 2);
   for (const { url } of opened) assert.match(new URL(url).searchParams.get('play_session_id'), /^(?!mine0000)[0-9a-f]{32}$/);
 });
 
-test('a page that is loaded again goes on with the session it had', async () => {
+test('a page that is loaded again goes on with the sessions it had', async () => {
   const { state: before } = await watch({ ads: PRE_ROLL, joinsBreak: true, polls: 5 });
   const { viewer, state } = await watch({ ads: PRE_ROLL, joinsBreak: true, before });
   viewer.assertSeamless();
@@ -153,7 +187,7 @@ test('a session from minutes ago is not used again', async () => {
   const { state: before } = await watch({ polls: 5 });
   before.clock += 10 * 60_000;
   const { state } = await watch({ before, polls: 5 });
-  assert.equal(state.requests.filter(({ url }) => url.startsWith('https://gql.')).length, 1);
+  assert.equal(state.requests.filter(({ url }) => url.startsWith('https://gql.')).length, 2);
 });
 
 test('a second session that does not answer holds up the start of the stream for two seconds at most', async () => {
@@ -168,17 +202,19 @@ test('the stream starts without delay when ads are not blocked', async () => {
   assert.ok(!state.requests.some(({ url }) => url.startsWith('https://gql.')));
 });
 
-test('the second session is kept from one break to the next', async () => {
+test('the waiting sessions are kept from one break to the next', async () => {
   const { viewer, state } = await watch({ ads: [[5030, 5046], [5100, 5116]], freshAds: 10, polls: 140 });
   viewer.assertSeamless();
   assert.equal(state.blocked, 2);
-  assert.equal(state.requests.filter(({ url }) => url.startsWith('https://gql.')).length, 1);
+  assert.equal(state.requests.filter(({ url }) => url.startsWith('https://gql.')).length, 2);
 });
 
-test('between breaks, the second session is read now and then, not all the time', async () => {
+test('between breaks, the waiting sessions are read now and then, not all the time', async () => {
   const { state } = await watch({ polls: 100 }); // 200 seconds
-  const reads = state.requests.filter(({ url }) => url.includes('/ps4/')).length;
-  assert.ok(reads >= 3 && reads <= 35, `${reads} reads`);
+  for (const name of ['ps4-1', 'ps4-2']) {
+    const reads = state.requests.filter(({ url }) => url.includes(`/${name}/`)).length;
+    assert.ok(reads >= 3 && reads <= 35, `${reads} reads of ${name}`);
+  }
 });
 
 test('uses another session type when PS4 has the ad too', async () => {
@@ -230,16 +266,16 @@ test('opens a new session when the waiting one has expired', async () => {
   const opened = [];
   const { viewer, state, adsPlayed } = await watch({
     ads: MID_ROLL,
-    down: (url) => (url.startsWith('https://usher.') && !url.includes('mine') && opened.push(url), false),
-    expired: (url) => url.includes('/ps4/') && opened.length < 2,
+    down: (url) => (url.startsWith('https://usher.') && url.includes('token=ps4') && opened.push(url), false),
+    expired: (url) => url.includes('/ps4-') && opened.length < 4,
   });
   viewer.assertSeamless();
   assert.equal(adsPlayed, 0);
-  assert.ok(!state.requests.some(({ url }) => url.includes('/ps5/')), 'no need for another type');
+  assert.ok(!state.requests.some(({ url }) => url.includes('/ps5-')), 'no need for another type');
 });
 
 test('a session that never answers does not hold up the others', { timeout: 20_000 }, async () => {
-  const { viewer } = await watch({ ads: MID_ROLL, backupAds: { ps4: MID_ROLL }, slow: (url) => url.includes('/embed/'), polls: 20 });
+  const { viewer } = await watch({ ads: MID_ROLL, backupAds: { ps4: MID_ROLL }, slow: (url) => url.includes('/embed-'), polls: 20 });
   viewer.assertSeamless();
 });
 
