@@ -1,0 +1,20 @@
+name: US ad check
+on:
+  push: { branches: [us-ad-check] }
+permissions:
+  contents: read
+jobs:
+  ads:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [none, adparry, twice]
+        copy: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: google-chrome --version && node check/diag.js
+      - run: xvfb-run --auto-servernum --server-args="-screen 0 1600x900x24" node check/ads.js ${{ matrix.mode }} 3
