@@ -1,7 +1,9 @@
 # Pushing a tag such as v1.2.0 makes a draft release with the zip for the stores. It becomes public when you publish the draft.
+# Started by hand, it only runs the tests and the build.
 name: Release
 on:
   push: { tags: ["v*"] }
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -14,8 +16,10 @@ jobs:
       - run: npm test
       - run: npm run build
       - name: Check that the tag matches the version
+        if: github.ref_type == 'tag'
         run: test -f "dist/adparry-${GITHUB_REF_NAME#v}.zip"
       - name: Make the draft release
+        if: github.ref_type == 'tag'
         run: gh release create "$GITHUB_REF_NAME" dist/*.zip --draft --title "AdParry ${GITHUB_REF_NAME#v}" --notes "See [CHANGELOG.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md)."
         env:
           GH_TOKEN: ${{ github.token }}
