@@ -13,14 +13,14 @@ const MASTER = 'https://usher.ttvnw.net/api/v2/channel/hls/somechannel.m3u8?sig=
 // backup session starts with an ad of that many segments, counted from the first time its playlist is read. With
 // `joinsBreak`, a backup session gets the viewer's ads unless it was read before the viewer's own session was.
 // `before` is the outcome of an earlier visit: the page was loaded again, and Twitch still remembers that visit.
-async function watch({ ads = [], backupAds = {}, freshAds = 0, joinsBreak = false, from = 5000, polls = 60, fmp4 = false, down = () => false, slow = () => false, expired = () => false, at = {}, ownVariants, quality = () => '1080p60', enabled = true, page, before }) {
+async function watch({ ads = [], backupAds = {}, freshAds = 0, joinsBreak = false, from = 5000, polls = 60, fmp4 = false, down = () => false, slow = () => false, expired = () => false, at = {}, ownVariants, quality = () => '1080p60', enabled = true, page, before, master: masterUrl = MASTER }) {
   // `page` stands in for the page's side of a quality change: the viewer watches `page.quality`.
   // With `page.auto` it starts at 360p and goes to 1440p at once, or as high as `page.ceiling`. As recorded, Auto only
   // looks at its ceiling between two requests: one that is not answered keeps it waiting.
   const state = { head: from, clock: before?.clock ?? 0, blocked: 0, requests: [], moves: [], hows: [], firstRead: { ...before?.firstRead }, ownRead: Boolean(before), saved: before?.saved ?? [] };
   let moved = () => {};
   const setQuality = ({ master: url, id, how }) => {
-    assert.equal(url, MASTER);
+    assert.equal(url, masterUrl);
     state.moves.push(id);
     state.hows.push(how);
     if (!page || page.ignores) return;
@@ -66,7 +66,7 @@ async function watch({ ads = [], backupAds = {}, freshAds = 0, joinsBreak = fals
   const hook = createWorkerHook({ tools: createPlaylistTools(), fetch, enabled, saved: state.saved, onSession, now: () => state.clock, onBlocked: () => state.blocked++, setQuality });
   const viewer = createViewer();
   const asked = performance.now();
-  await hook.fetch(MASTER);
+  await hook.fetch(masterUrl);
   const startedAfter = performance.now() - asked;
   for (let i = 0; i < polls; i++) {
     at[i]?.(hook, state);
@@ -131,6 +131,14 @@ test('a pre-roll is replaced when sessions that are read too late get the same a
     viewer.assertSeamless();
     assert.equal(state.blocked, 1);
   }
+});
+
+// Twitch links the requests of one viewing session by this id.
+test('the second session has a play session id of its own', async () => {
+  const { state } = await watch({ ads: MID_ROLL, master: `${MASTER}&play_session_id=mine0000` });
+  const opened = state.requests.filter(({ url }) => url.startsWith('https://usher.') && !url.includes('token=mine'));
+  assert.ok(opened.length >= 1);
+  for (const { url } of opened) assert.match(new URL(url).searchParams.get('play_session_id'), /^(?!mine0000)[0-9a-f]{32}$/);
 });
 
 test('a page that is loaded again goes on with the session it had', async () => {

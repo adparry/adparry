@@ -60,8 +60,8 @@ function createWorkerHook(options) {
     url.searchParams.set('sig', token.signature);
     url.searchParams.set('token', token.value);
     url.searchParams.delete('parent_domains');
-    if (url.searchParams.has('play_currentid')) {
-      url.searchParams.set('play_currentid', crypto.randomUUID().replaceAll('-', ''));
+    if (url.searchParams.has('play_session_id')) {
+      url.searchParams.set('play_session_id', crypto.randomUUID().replaceAll('-', ''));
     }
     const master = await request(url.href);
     const variants = master.ok ? tools.parseMaster(await master.text()) : [];
