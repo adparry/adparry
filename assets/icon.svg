@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- A shield with a play sign, its corner knocked off by a parry. Keeps a 16 px margin, as Chrome asks. -->
+  <defs>
+    <clipPath id="body"><path d="M0 0H50L128 78V128H0Z"/></clipPath>
+    <clipPath id="shard"><path d="M50 0H128V78Z"/></clipPath>
+    <path id="shield" d="M60 18 100 32V64C100 87 84 103 60 112 36 103 20 87 20 64V32Z"/>
+  </defs>
+  <use href="#shield" fill="#0d9488" clip-path="url(#body)"/>
+  <g transform="translate(8 -2)"><use href="#shield" fill="#2dd4bf" clip-path="url(#shard)"/></g>
+  <path d="M46 49.500a3.500 3.500 0 0 1 5.300-3L77 62.500a3.500 3.500 0 0 1 0 6L51.300 84.500a3.500 3.500 0 0 1-5.300-3Z" fill="#fff"/>
+</svg>

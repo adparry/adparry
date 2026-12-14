@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>AdParry</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <label class="row">
+      <span>
+        <strong>Block ads</strong>
+        <small id="state"></small>
+      </span>
+      <input id="enabled" type="checkbox" role="switch" />
+    </label>
+    <p class="count"><output id="blocked">0</output> <span id="unit">ad breaks blocked</span></p>
+    <footer>
+      <a href="https://github.com/adparry/adparry/issues/new/choose" target="_blank" rel="noopener">Saw an ad?</a>
+      <span id="version"></span>
+    </footer>
+    <script src="popup.js"></script>
+  </body>
+</html>

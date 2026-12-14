@@ -1,0 +1,41 @@
+# Privacy policy
+
+_Last changed: 14 December 2026_
+
+**AdParry does not collect or share any personal data.** It has no server, no analytics and no advertising, and
+nobody receives anything about you through it, including its makers.
+
+## What is saved on your computer
+
+Two things, in your browser's own extension storage:
+
+- whether ad blocking is on or off
+- how many ad breaks have been blocked
+
+They never leave your browser. Removing the extension deletes them.
+
+And one thing in the Twitch tab itself, for as long as that tab is open: the addresses of the second copy of the stream
+(explained below) for the last five channels you opened in it, so that it still works after a reload. Twitch made those
+addresses for you, and they can contain your IP address. They are only used to contact Twitch, and closing the tab deletes them.
+
+## What is sent, and to whom
+
+AdParry only runs on `www.twitch.tv` and only contacts Twitch (`gql.twitch.tv`, `usher.ttvnw.net` and Twitch's video
+servers under `ttvnw.net`).
+
+While you watch a live stream, it asks Twitch for a second copy of that same stream, to have something to play during an ad.
+The request holds the name of the channel you are already watching. It is sent without your login and your cookies. As with
+anything your browser loads, Twitch sees your IP address.
+
+What Twitch does with the data it receives is described in
+[Twitch's privacy notice](https://legal.twitch.com/legal/privacy-notice/).
+
+## Links
+
+The popup has links to AdParry's pages on GitHub. They open only if you click them, and then
+[GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) applies.
+
+## Changes and questions
+
+Changes to this policy are listed in this file's history on GitHub. If you have a question,
+[open an issue](https://github.com/adparry/adparry/issues).

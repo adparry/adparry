@@ -1,0 +1,361 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Grene98 and AdParry contributors
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createPlaylistTools } = require('../extension/src/playlist.js');
+const { createWorkerHook } = require('../extension/src/worker-hook.js');
+const { master, media, VARIANTS, host } = require('./fake-twitch.js');
+const { createViewer } = require('./viewer.js');
+
+const MASTER = 'https://usher.ttvnw.net/api/v2/channel/hls/somechannel.m3u8?sig=mine&token=mine&supported_codecs=h264&parent_domains=x';
+
+// Twitch with one viewer. `ads` are the viewer's own ads, `backupAds` what each backup platform gets. With `freshAds`, every
+// backup session starts with an ad of that many segments, counted from the first time its playlist is read. With
+// `joinsBreak`, a backup session gets the viewer's ads unless it was read before the viewer's own session was.
+// `before` is the outcome of an earlier visit: the page was loaded again, and Twitch still remembers that visit.
+async function watch({ ads = [], backupAds = {}, freshAds = 0, joinsBreak = false, from = 5000, polls = 60, fmp4 = false, down = () => false, slow = () => false, expired = () => false, at = {}, ownVariants, quality = () => '1080p60', enabled = true, page, before }) {
+  // `page` stands in for the page's side of a quality change: the viewer watches `page.quality`.
+  // With `page.auto` it starts at 360p and goes to 1440p at once, or as high as `page.ceiling`. As recorded, Auto only
+  // looks at its ceiling between two requests: one that is not answered keeps it waiting.
+  const state = { head: from, clock: before?.clock ?? 0, blocked: 0, requests: [], moves: [], hows: [], firstRead: { ...before?.firstRead }, ownRead: Boolean(before), saved: before?.saved ?? [] };
+  let moved = () => {};
+  const setQuality = ({ master: url, id, how }) => {
+    assert.equal(url, MASTER);
+    state.moves.push(id);
+    state.hows.push(how);
+    if (!page || page.ignores) return;
+    if (page.auto && how !== 'now') {
+      if (!page.ignoresCeiling || id === null) page.ceiling = id;
+      return;
+    }
+    if (how === 'limit') return;
+    if (page.auto) page.ceiling = id;
+    page.quality = id ?? page.wish;
+    moved();
+  };
+  if (page) page.quality = page.wish;
+  const fetch = async (input, init = {}) => {
+    const url = String(input);
+    state.requests.push({ url, init });
+    if (down(url, state)) throw new TypeError('network down');
+    if (slow(url)) return new Promise(() => {});
+    if (expired(url, state)) return new Response('gone', { status: 404 });
+    if (url.startsWith('https://gql.twitch.tv/')) {
+      const { variables } = JSON.parse(init.body);
+      const name = variables.platform === 'web' ? variables.playerType : variables.platform;
+      if (joinsBreak) delete state.firstRead[name]; // a new session
+      return Response.json({ data: { streamPlaybackAccessToken: { value: name, signature: 's' } } });
+    }
+    if (url.startsWith('https://usher.')) {
+      const token = new URL(url).searchParams.get('token');
+      return new Response(master(token === 'mine' ? 'own' : token, token === 'mine' ? ownVariants : undefined));
+    }
+    const [session, file] = url.slice(host.length + 1).split('/');
+    let joined = session === 'own' ? from : from - 40;
+    let sessionAds = session === 'own' ? ads : (backupAds[session] ?? []);
+    if (freshAds && session !== 'own') {
+      state.firstRead[session] ??= state.head;
+      joined = state.firstRead[session];
+      sessionAds = [[joined, joined + freshAds]];
+    }
+    if (session === 'own') state.ownRead = true;
+    else if (joinsBreak) sessionAds = (state.firstRead[session] ??= state.ownRead ? 'late' : 'early') === 'late' ? ads : [];
+    return new Response(media({ session, id: file.replace('.m3u8', ''), head: state.head, joined, ads: sessionAds, fmp4 }));
+  };
+  const onSession = (session) => (state.saved = JSON.parse(JSON.stringify([session])));
+  const hook = createWorkerHook({ tools: createPlaylistTools(), fetch, enabled, saved: state.saved, onSession, now: () => state.clock, onBlocked: () => state.blocked++, setQuality });
+  const viewer = createViewer();
+  const asked = performance.now();
+  await hook.fetch(MASTER);
+  const startedAfter = performance.now() - asked;
+  for (let i = 0; i < polls; i++) {
+    at[i]?.(hook, state);
+    if (page?.auto) page.quality = i === 0 ? '360p30' : (page.ceiling ?? '1440p60');
+    for (let asked; asked !== (page?.quality ?? quality(i)); ) {
+      asked = page?.quality ?? quality(i);
+      const left = new Promise((resolve) => (moved = () => page.quality !== asked && resolve(null)));
+      const reply = hook.fetch(`${host}/own/${asked}.m3u8`).then((response) => response.text());
+      const text = await Promise.race([reply, left]);
+      if (text !== null) viewer.watch(text);
+    }
+    state.head += 1;
+    state.clock += 2000;
+  }
+  return { viewer, state, startedAfter, adsPlayed: viewer.played.filter(({ kind }) => kind === 'ad').length };
+}
+
+const PRE_ROLL = [[5000, 5016]];
+const MID_ROLL = [[5010, 5026]];
+
+for (const fmp4 of [false, true]) {
+  const kind = fmp4 ? 'fMP4' : 'TS';
+  test(`a pre-roll is replaced by the live stream (${kind})`, async () => {
+    const { viewer, state } = await watch({ ads: PRE_ROLL, fmp4 });
+    viewer.assertSeamless();
+    assert.equal(state.blocked, 1);
+  });
+  test(`a mid-roll is replaced without a hole, a repeat or a discontinuity (${kind})`, async () => {
+    const { viewer, state } = await watch({ ads: MID_ROLL, fmp4 });
+    viewer.assertSeamless();
+    assert.ok(viewer.played.every(({ discontinuity }) => !discontinuity));
+    assert.equal(state.blocked, 1);
+  });
+}
+
+test('several ads in a row are one break, and a later break counts again', async () => {
+  const { viewer, state } = await watch({ ads: [[5000, 5048], [5100, 5116]], polls: 150 });
+  viewer.assertSeamless();
+  assert.equal(state.blocked, 2);
+});
+
+test('survives a quality change in the middle of an ad', async () => {
+  const { viewer } = await watch({ ads: MID_ROLL, quality: (i) => (i < 18 ? '1080p60' : '720p60') });
+  viewer.assertSeamless();
+  assert.deepEqual([...new Set(viewer.played.map(({ quality }) => quality))], ['1080p60', '720p60']);
+});
+
+// Recorded on 14 Dec 2026: after a while Twitch starts every new session with an ad, whatever its type. A session that
+// was read all along had none, not even while the player's own session was in a break.
+test('a mid-roll is replaced when every new session starts with an ad of its own', async () => {
+  const { viewer, state } = await watch({ ads: [[5030, 5046]], freshAds: 10, polls: 80 });
+  viewer.assertSeamless();
+  assert.equal(state.blocked, 1);
+});
+
+// Measured on 14 Dec 2026: the first time the player reads its playlist, Twitch starts a break for this viewer. For a
+// minute, every session read for the first time gets that break too. One that was read just before stays free of it.
+test('a pre-roll is replaced when sessions that are read too late get the same ad', async () => {
+  for (const extra of [{}, { ownVariants: WITH_1440P, page: { wish: '1440p60' }, fmp4: true }, { ownVariants: WITH_1440P, page: { auto: true }, fmp4: true }]) {
+    const { viewer, state, adsPlayed } = await watch({ ads: PRE_ROLL, joinsBreak: true, ...extra });
+    assert.equal(adsPlayed, 0);
+    viewer.assertSeamless();
+    assert.equal(state.blocked, 1);
+  }
+});
+
+test('a page that is loaded again goes on with the session it had', async () => {
+  const { state: before } = await watch({ ads: PRE_ROLL, joinsBreak: true, polls: 5 });
+  const { viewer, state } = await watch({ ads: PRE_ROLL, joinsBreak: true, before });
+  viewer.assertSeamless();
+  assert.equal(state.blocked, 1);
+  assert.ok(!state.requests.some(({ url }) => url.startsWith('https://gql.')));
+});
+
+test('a session from minutes ago is not used again', async () => {
+  const { state: before } = await watch({ polls: 5 });
+  before.clock += 10 * 60_000;
+  const { state } = await watch({ before, polls: 5 });
+  assert.equal(state.requests.filter(({ url }) => url.startsWith('https://gql.')).length, 1);
+});
+
+test('a second session that does not answer holds up the start of the stream for two seconds at most', async () => {
+  const { viewer, startedAfter } = await watch({ slow: (url) => url.startsWith('https://gql.'), polls: 5 });
+  assert.ok(startedAfter < 2200, `${startedAfter} ms`);
+  assert.equal(viewer.played.length > 0, true);
+});
+
+test('the stream starts without delay when ads are not blocked', async () => {
+  const { state, startedAfter } = await watch({ enabled: false, slow: (url) => url.startsWith('https://gql.'), polls: 5 });
+  assert.ok(startedAfter < 200, `${startedAfter} ms`);
+  assert.ok(!state.requests.some(({ url }) => url.startsWith('https://gql.')));
+});
+
+test('the second session is kept from one break to the next', async () => {
+  const { viewer, state } = await watch({ ads: [[5030, 5046], [5100, 5116]], freshAds: 10, polls: 140 });
+  viewer.assertSeamless();
+  assert.equal(state.blocked, 2);
+  assert.equal(state.requests.filter(({ url }) => url.startsWith('https://gql.')).length, 1);
+});
+
+test('between breaks, the second session is read now and then, not all the time', async () => {
+  const { state } = await watch({ polls: 100 }); // 200 seconds
+  const reads = state.requests.filter(({ url }) => url.includes('/ps4/')).length;
+  assert.ok(reads >= 3 && reads <= 35, `${reads} reads`);
+});
+
+test('uses another session type when PS4 has the ad too', async () => {
+  const { viewer } = await watch({ ads: MID_ROLL, backupAds: { ps4: MID_ROLL } });
+  viewer.assertSeamless();
+});
+
+test('plays the ad, and recovers, when every session has it', async () => {
+  const everywhere = { ps4: MID_ROLL, ps5: MID_ROLL, embed: MID_ROLL, popout: MID_ROLL, android: MID_ROLL };
+  const { viewer, state, adsPlayed } = await watch({ ads: MID_ROLL, backupAds: everywhere });
+  assert.equal(adsPlayed, 16);
+  assert.equal(state.blocked, 0);
+  assert.equal(viewer.played.at(-1).n, 5061);
+});
+
+test('leaves the ad as soon as a session without it turns up', async () => {
+  const until = (end) => [[5010, end]];
+  const { viewer, state, adsPlayed } = await watch({
+    ads: MID_ROLL,
+    backupAds: { ps4: until(5017), ps5: MID_ROLL, embed: MID_ROLL, popout: MID_ROLL, android: MID_ROLL },
+  });
+  assert.ok(adsPlayed > 0 && adsPlayed < 16, `${adsPlayed} ad segments`);
+  assert.equal(state.blocked, 1);
+  assert.equal(viewer.played.at(-1).n, 5061);
+});
+
+test('keeps playing when the backup servers cannot be reached', async () => {
+  const { viewer, adsPlayed } = await watch({ ads: MID_ROLL, down: (url) => url.startsWith('https://gql.') });
+  assert.equal(adsPlayed, 16);
+  assert.equal(viewer.played.at(-1).n, 5061);
+});
+
+test('a short hiccup of the backup does not bring the ad up', async () => {
+  const { adsPlayed, viewer } = await watch({
+    ads: MID_ROLL,
+    down: (url, { head }) => !url.includes('/own/') && (head === 5016 || head === 5017),
+  });
+  assert.equal(adsPlayed, 0);
+  viewer.assertSeamless();
+});
+
+test('shows the rest of the ad, and recovers, when the backup is lost for good', async () => {
+  const { adsPlayed, viewer } = await watch({ ads: MID_ROLL, down: (url, { head }) => !url.includes('/own/') && head >= 5015 });
+  assert.ok(adsPlayed > 0 && adsPlayed < 16, `${adsPlayed} ad segments`);
+  assert.equal(viewer.played.at(-1).n, 5061);
+});
+
+test('opens a new session when the waiting one has expired', async () => {
+  const opened = [];
+  const { viewer, state, adsPlayed } = await watch({
+    ads: MID_ROLL,
+    down: (url) => (url.startsWith('https://usher.') && !url.includes('mine') && opened.push(url), false),
+    expired: (url) => url.includes('/ps4/') && opened.length < 2,
+  });
+  viewer.assertSeamless();
+  assert.equal(adsPlayed, 0);
+  assert.ok(!state.requests.some(({ url }) => url.includes('/ps5/')), 'no need for another type');
+});
+
+test('a session that never answers does not hold up the others', { timeout: 20_000 }, async () => {
+  const { viewer } = await watch({ ads: MID_ROLL, backupAds: { ps4: MID_ROLL }, slow: (url) => url.includes('/embed/'), polls: 20 });
+  viewer.assertSeamless();
+});
+
+// 1440p needs a login, so the anonymous second session stops at 1080p, in another video format.
+const WITH_1440P = [['1440p60', '2560x1440', 'hev1.1.6.L150.90,mp4a.40.2'], ...VARIANTS];
+for (const [name, ads] of Object.entries({ 'pre-roll': PRE_ROLL, 'mid-roll': MID_ROLL })) {
+  test(`at 1440p, a ${name} is replaced at 1080p and the player goes back to 1440p`, async () => {
+    const { viewer, state } = await watch({ ads, ownVariants: WITH_1440P, page: { wish: '1440p60' }, fmp4: true });
+    viewer.assertSeamless();
+    assert.equal(state.blocked, 1);
+    assert.equal(viewer.played.at(-1).quality, '1440p60');
+    assert.deepEqual([...new Set(viewer.played.slice(0, -1).map(({ quality }) => quality))].sort(), ['1080p60', '1440p60']);
+    assert.equal(state.moves.at(-1), null);
+    assert.equal(state.moves.filter((id) => id === null).length, 1);
+  });
+}
+
+test('at 1440p, a mid-roll is replaced when every new session starts with an ad of its own', async () => {
+  for (const page of [{ wish: '1440p60' }, { auto: true }]) {
+    const { viewer, state } = await watch({ ads: [[5030, 5046]], freshAds: 10, polls: 80, ownVariants: WITH_1440P, page, fmp4: true });
+    viewer.assertSeamless();
+    assert.equal(state.blocked, 1);
+  }
+});
+
+test('on Auto, a pre-roll keeps the player below 1440p without a switch', async () => {
+  const { viewer, state } = await watch({ ads: PRE_ROLL, ownVariants: WITH_1440P, page: { auto: true }, fmp4: true });
+  viewer.assertSeamless();
+  assert.deepEqual(state.moves, ['1080p60', null]);
+  assert.equal(state.hows[0], 'limit');
+  const qualities = viewer.played.map(({ quality }) => quality).filter((quality, i, all) => quality !== all[i - 1]);
+  assert.deepEqual(qualities, ['360p30', '1080p60', '1440p60']);
+});
+
+test('on Auto, a mid-roll never makes the player switch at once', async () => {
+  const { viewer, state } = await watch({ ads: MID_ROLL, ownVariants: WITH_1440P, page: { auto: true }, fmp4: true });
+  viewer.assertSeamless();
+  assert.equal(state.blocked, 1);
+  assert.ok(!state.hows.includes('now'));
+  assert.equal(state.moves.at(-1), null);
+  assert.equal(viewer.played.at(-1).quality, '1440p60');
+});
+
+// Recorded: an ad at the start is often not there yet in the first playlists, only announced.
+test('an ad announced as the player arrives at 1440p does not hold it up', async () => {
+  for (const [page, ads] of [[{ auto: true }, [[5003, 5019]]], [{ wish: '1440p60' }, [[5002, 5018]]]]) {
+    const { viewer, state } = await watch({ ads, ownVariants: WITH_1440P, page, fmp4: true });
+    viewer.assertSeamless();
+    assert.ok(!state.hows.includes('now'));
+    assert.equal(state.moves.at(-1), null);
+    assert.equal(viewer.played.at(-1).quality, '1440p60');
+  }
+});
+
+test('on Auto, a player that does not mind its ceiling is moved before the ad shows', { timeout: 20_000 }, async () => {
+  const page = { auto: true, ignoresCeiling: true };
+  const { state, adsPlayed } = await watch({ ads: MID_ROLL, ownVariants: WITH_1440P, page, fmp4: true });
+  assert.equal(adsPlayed, 0);
+  assert.ok(state.hows.includes('now'));
+});
+
+test('a player at a quality both sessions have is only given a ceiling', async () => {
+  const { viewer, state } = await watch({ ads: MID_ROLL, ownVariants: WITH_1440P, page: { wish: '720p60' }, fmp4: true });
+  viewer.assertSeamless();
+  assert.deepEqual(state.hows, ['limit', undefined]);
+  assert.ok(viewer.played.every(({ quality }) => quality === '720p60'));
+});
+
+test('at 1440p, the ad plays if the player does not change its quality', { timeout: 20_000 }, async () => {
+  for (const ads of [PRE_ROLL, MID_ROLL]) {
+    const { viewer, adsPlayed } = await watch({ ads, ownVariants: WITH_1440P, page: { wish: '1440p60', ignores: true } });
+    assert.ok(adsPlayed > 8, `${adsPlayed} ad segments`);
+    assert.equal(viewer.played.at(-1).n, 5061);
+  }
+});
+
+test('the quality is left alone when the second session has it too', async () => {
+  const { state } = await watch({ ads: MID_ROLL });
+  assert.deepEqual(state.moves, []);
+});
+
+test('switching off during an ad at 1440p gives the quality back', async () => {
+  const { state } = await watch({
+    ads: MID_ROLL,
+    ownVariants: WITH_1440P,
+    page: { wish: '1440p60' },
+    at: { 15: (hook) => hook.setEnabled(false) },
+  });
+  assert.deepEqual(state.moves, ['1080p60', null]);
+});
+
+test('switched off: nothing is changed and no extra request is made', async () => {
+  const { state, adsPlayed } = await watch({ ads: MID_ROLL, enabled: false });
+  assert.equal(adsPlayed, 16);
+  assert.ok(state.requests.every(({ url }) => url === MASTER || url.includes('/own/')));
+});
+
+test('can be switched off and on in the middle of ads', async () => {
+  const { viewer, adsPlayed } = await watch({
+    ads: [[5010, 5026], [5060, 5076]],
+    polls: 110,
+    at: { 15: (hook) => hook.setEnabled(false), 40: (hook) => hook.setEnabled(true) },
+  });
+  assert.ok(adsPlayed > 0 && adsPlayed < 16, `${adsPlayed} ad segments`);
+  assert.equal(viewer.played.at(-1).n, 5111);
+});
+
+test('backup requests are anonymous and use their own token', async () => {
+  const { state } = await watch({ ads: MID_ROLL });
+  const extra = state.requests.filter(({ url }) => url !== MASTER && !url.includes('/own/'));
+  assert.ok(extra.length > 0);
+  for (const { url, init } of extra) {
+    assert.equal(init.credentials, 'omit');
+    assert.ok(!Object.keys(init.headers ?? {}).some((name) => /auth|integrity|device/i.test(name)));
+    assert.ok(!url.includes('mine') && !url.includes('parent_domains'));
+  }
+});
+
+test('other requests pass straight through', async () => {
+  const seen = [];
+  const answer = new Response('x');
+  const fetch = async (...args) => (seen.push(args), answer);
+  const hook = createWorkerHook({ tools: createPlaylistTools(), fetch, onBlocked() {} });
+  const init = { method: 'POST' };
+  assert.equal(await hook.fetch('https://example.com/a.ts', init), answer);
+  assert.deepEqual(seen, [['https://example.com/a.ts', init]]);
+});

@@ -1,0 +1,12 @@
+{
+  "name": "adparry",
+  "version": "1.2.0",
+  "description": "Ad blocker for Twitch live streams",
+  "license": "GPL-3.0-only",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "build": "node scripts/build.js"
+  },
+  "engines": { "node": ">=22" }
+}

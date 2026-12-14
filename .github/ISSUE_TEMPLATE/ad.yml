@@ -1,0 +1,38 @@
+name: I saw an ad
+description: A video ad played although AdParry was on
+title: "Ad on "
+labels: [ad]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks! Please check first that AdParry is on, that it is up to date, and that no other Twitch ad blocker is running.
+        Don't post your Twitch login, tokens or other private data here. Everyone can read this.
+  - type: input
+    id: channel
+    attributes: { label: Channel, placeholder: twitch.tv/... }
+    validations: { required: true }
+  - type: input
+    id: time
+    attributes: { label: When was it?, placeholder: "14 December 2026, 20:15, Copenhagen time" }
+    validations: { required: true }
+  - type: dropdown
+    id: moment
+    attributes: { label: Where in the stream?, options: [Right after I opened it, In the middle, Both, Not sure] }
+    validations: { required: true }
+  - type: dropdown
+    id: result
+    attributes:
+      label: What did you see?
+      options: [The whole ad, Part of an ad, The stream froze or went black, Something else]
+    validations: { required: true }
+  - type: input
+    id: versions
+    attributes: { label: AdParry version and browser, description: The version is at the bottom of AdParry's popup., placeholder: "1.2.0, Chrome 158 on Windows" }
+    validations: { required: true }
+  - type: input
+    id: country
+    attributes: { label: Country, description: Optional. Twitch serves different ads in different countries. }
+  - type: textarea
+    id: more
+    attributes: { label: Anything else?, description: "For example your quality setting (Auto, 1080p, 1440p), other extensions, or a VPN." }
