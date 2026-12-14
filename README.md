@@ -47,6 +47,8 @@ Use only one Twitch ad blocker at a time. They all change the same part of the p
    folder. **Firefox:** open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on** and choose
    `manifest.json`. Firefox removes it again when you close the browser.
 3. Reload any Twitch tabs that are already open. If you opened that stream less than a minute ago, you can still get one ad.
+4. To use it in private windows, open AdParry's details on the extensions page and turn on **Allow in Incognito** (Chrome),
+   **Allow in InPrivate** (Edge) or **Run in Private Windows** (Firefox).
 
 </details>
 
