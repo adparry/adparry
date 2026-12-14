@@ -4,15 +4,20 @@ on:
 permissions:
   contents: read
 jobs:
-  sessions:
+  chrome:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 32
     strategy:
       fail-fast: false
       matrix:
-        copy: [1, 2, 3, 4, 5, 6, 7, 8]
+        copy: [1, 2, 3, 4]
+        mode: [spares, plain, spares-b]
+        include:
+          - { mode: none, copy: 1 }
+          - { mode: none, copy: 2 }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
-      - run: node check/sessions.js 22 bobross,xaryu,loltyler1
+      - run: node check/diag.js ${{ startsWith(matrix.mode, 'spares') && 'spares' || '' }}
+      - run: xvfb-run --auto-servernum --server-args="-screen 0 1600x900x24" node check/ads.js ${{ matrix.mode == 'none' && 'none' || 'adparry' }} 4

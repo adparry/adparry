@@ -7,8 +7,8 @@ const os = require('node:os');
 const path = require('node:path');
 
 const [mode, rounds] = process.argv.slice(2);
-const CHANNELS = ['bobross', 'xaryu', 'loltyler1', 'shroud', 'zackrawrr'];
-const WATCH_S = 32;
+const CHANNELS = ['bobross', 'jynxzi', 'lirik', 'stableronaldo', 'joe_bartolozzi', 'tfue'];
+const WATCH_S = 45;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function open(channel, withAdParry, seconds) {
@@ -93,7 +93,7 @@ async function open(channel, withAdParry, seconds) {
           if (adSeconds) sum.withAd += 1;
         }
         console.log(`${channel.padEnd(11)} ${timeline}  ${height}p${mode === 'none' ? '' : hooked ? ' hooked' : ' NOT HOOKED'}`);
-        if (mode !== 'none') console.log(logs.slice(0, adSeconds ? 40 : 7).map((line) => `      ${line}`).join('\n'));
+        if (mode !== 'none') console.log(logs.slice(0, logs.some((line) => /own .* live from [1-9]/.test(line)) ? 110 : 6).map((line) => `      ${line}`).join('\n'));
       } catch (error) {
         sum.failed += 1;
         console.log(`${channel}: test failed: ${error.message}`);
