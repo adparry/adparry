@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/popup.png" width="640" alt="AdParry's popup: a switch to turn ad blocking on and off, and the number of ad breaks blocked">
+  <img src="docs/popup.png" width="640" alt="AdParry's popup: a switch to turn ad blocking on and off, the number of ad breaks blocked, and the Report an ad button">
 </p>
 
 ## What it does
