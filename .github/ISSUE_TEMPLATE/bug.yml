@@ -12,7 +12,6 @@ body:
   - type: dropdown
     id: without
     attributes: { label: "Does it also happen with AdParry turned off?", options: ["No", "Yes", "I didn't try"] }
-    validations: { required: true }
   - type: input
     id: version
     attributes: { label: AdParry version, description: "It's at the bottom of AdParry's popup.", placeholder: v1.2.1 }

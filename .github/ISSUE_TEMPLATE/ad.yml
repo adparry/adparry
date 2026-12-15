@@ -33,13 +33,11 @@ body:
       label: Where in the stream?
       description: In the middle of a stream, Twitch usually writes "... is taking an ad break" above the ad.
       options: [Right after I opened it, In the middle, Both, Not sure]
-    validations: { required: true }
   - type: dropdown
     id: result
     attributes:
       label: What did you see?
       options: [The whole ad break, "The first part, then the stream came back", The stream froze or went black, Something else]
-    validations: { required: true }
   - type: input
     id: length
     attributes: { label: "How long was the ad on screen?", placeholder: "about 30 seconds" }
@@ -50,13 +48,11 @@ body:
       label: Did the number in AdParry's popup go up?
       description: It goes up when AdParry switches away from an ad. Look before and after the ad.
       options: ["Yes", "No", I didn't look]
-    validations: { required: true }
   - type: dropdown
     id: again
     attributes:
       label: Does it happen again?
       options: [Every time I open this channel, Sometimes, It happened once so far, I didn't try]
-    validations: { required: true }
 
   # Your setup
   - type: input
@@ -68,7 +64,6 @@ body:
     attributes:
       label: Where did you install AdParry from?
       options: ["The Chrome, Firefox or Edge add-on store", "By hand, from a zip on GitHub"]
-    validations: { required: true }
   - type: input
     id: browser
     attributes:
@@ -79,20 +74,17 @@ body:
   - type: dropdown
     id: login
     attributes: { label: "Were you logged in to Twitch?", options: ["Yes", "No"] }
-    validations: { required: true }
   - type: dropdown
     id: private
     attributes:
       label: Was it a private window?
       options: ["No", "Yes, and AdParry is allowed in private windows", "Yes, but I'm not sure AdParry is allowed there"]
-    validations: { required: true }
   - type: dropdown
     id: vpn
     attributes:
       label: Was a VPN or proxy on?
       description: Twitch sends different ads to different internet addresses.
       options: ["No", "Yes, the one built into my browser", "Yes, another VPN or proxy", Not sure]
-    validations: { required: true }
   - type: textarea
     id: extensions
     attributes:
@@ -105,7 +97,6 @@ body:
   - type: dropdown
     id: quality
     attributes: { label: Quality setting in the player, options: [Auto, 1440p, 1080p, 720p or lower, Not sure] }
-    validations: { required: true }
   - type: input
     id: country
     attributes: { label: Country, description: "Optional. Twitch serves different ads in different countries." }
