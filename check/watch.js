@@ -92,7 +92,8 @@ function print(line) {
       const box = document.querySelector('[data-a-target="video-player"]') ?? document.body;
       const text = box.innerText ?? '';
       const label = !!document.querySelector('[data-a-target="video-ad-label"],[data-a-target="video-ad-countdown"]');
-      return { time: v?.currentTime ?? 0, height: v?.videoHeight ?? 0, ad: label || /taking an ad break|\\bAd \\(\\d+:\\d\\d\\)/.test(text),
+      const labels = [...document.querySelectorAll('[data-a-target*="ad"]')].map((e) => e.getAttribute('data-a-target')).filter((t) => /(^|-)ad(-|$)/.test(t));
+      return { label, labels: [...new Set(labels)].join(','), time: v?.currentTime ?? 0, height: v?.videoHeight ?? 0, ad: label || /taking an ad break|\\bAd \\(\\d+:\\d\\d\\)/.test(text),
         adText: (text.match(/[^\\n]*(taking an ad break|\\bAd \\(\\d+:\\d\\d\\))[^\\n]*/) ?? [''])[0].slice(0, 120) };
     })()`;
     const end = Date.now() + Number(minutes) * 60_000;
@@ -106,7 +107,7 @@ function print(line) {
       const now = seen.ad ? 'ad' : seen.time > before ? 'playing' : seen.time ? 'still' : 'none';
       totals[now]++;
       before = seen.time;
-      if (now !== state) print(`${clock()} SCREEN: ${{ ad: 'AD ON SCREEN', playing: 'stream playing', still: 'picture standing still', none: 'no picture' }[now]} ${seen.height}p ${seen.adText}`);
+      if (now !== state) print(`${clock()} SCREEN: ${{ ad: 'AD ON SCREEN', playing: 'stream playing', still: 'picture standing still', none: 'no picture' }[now]} ${seen.height}p ${seen.adText}${seen.ad ? ` [label ${seen.label ? 'found' : 'missing'}; ad targets: ${seen.labels || 'none'}]` : ''}`);
       state = now;
     }
     console.log(`RESULT ${mode} ${channel} seconds ${JSON.stringify(totals)}`);

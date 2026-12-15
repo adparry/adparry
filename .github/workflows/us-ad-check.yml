@@ -11,7 +11,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { run: off, minutes: 15, off: "1" }
+          - { run: off-1, minutes: 4, off: "1" }
+          - { run: off-2, minutes: 4, off: "1" }
+          - { run: off-3, minutes: 4, off: "1" }
+          - { run: off-4, minutes: 4, off: "1" }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
