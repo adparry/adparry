@@ -6,19 +6,65 @@ permissions:
 jobs:
   chrome:
     runs-on: ubuntu-latest
-    timeout-minutes: 32
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { run: off-1, minutes: 4, off: "1" }
-          - { run: off-2, minutes: 4, off: "1" }
-          - { run: off-3, minutes: 4, off: "1" }
-          - { run: off-4, minutes: 4, off: "1" }
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
-      - run: git fetch --depth=1 origin add-report-notes && git checkout FETCH_HEAD -- extension
-      - run: xvfb-run -a -s "-screen 0 1600x900x24" node check/watch.js adparry bobross ${{ matrix.minutes }}
-        env: { EXT_DIR: extension, NOTES: "1", OFF: "${{ matrix.off }}" }
+      - name: Build the release zips from the tag
+        shell: bash
+        run: |
+          git fetch --depth=1 origin tag v1.2.2
+          git checkout v1.2.2 -- extension scripts package.json .gitattributes
+          npm run build
+          sha256sum dist/*.zip
+          mkdir zip-chrome zip-edge
+          unzip -q dist/adparry-1.2.2.zip -d zip-chrome
+          unzip -q dist/adparry-1.2.2-edge.zip -d zip-edge
+      - run: xvfb-run -a -s "-screen 0 1600x900x24" node check/watch.js adparry bobross 13
+        env: { EXT_DIR: zip-chrome, NOTES: "1" }
+  edge:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - name: Build the release zips from the tag
+        shell: bash
+        run: |
+          git fetch --depth=1 origin tag v1.2.2
+          git checkout v1.2.2 -- extension scripts package.json .gitattributes
+          npm run build
+          sha256sum dist/*.zip
+          mkdir zip-chrome zip-edge
+          unzip -q dist/adparry-1.2.2.zip -d zip-chrome
+          unzip -q dist/adparry-1.2.2-edge.zip -d zip-edge
+      - run: node check/watch.js adparry bobross 13
+        env: { BROWSER: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", EXT_DIR: zip-edge, NOTES: "1" }
+  opera:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - name: Build the release zips from the tag
+        shell: bash
+        run: |
+          git fetch --depth=1 origin tag v1.2.2
+          git checkout v1.2.2 -- extension scripts package.json .gitattributes
+          npm run build
+          sha256sum dist/*.zip
+          mkdir zip-chrome zip-edge
+          unzip -q dist/adparry-1.2.2.zip -d zip-chrome
+          unzip -q dist/adparry-1.2.2-edge.zip -d zip-edge
+      - name: Install Opera GX
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://net.geo.opera.com/opera_gx/stable/windows" -OutFile "$env:RUNNER_TEMP\OperaGXSetup.exe"
+          Start-Process "$env:RUNNER_TEMP\OperaGXSetup.exe" -ArgumentList "--silent","--allusers=0","--launchopera=0","--setdefaultbrowser=0","--import-browser-data=0" -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs\Opera GX" -Recurse -Filter opera.exe | Where-Object { $_.DirectoryName -match '\\\d+\.' } | Select-Object -First 1
+          "OPERA=$($exe.FullName)" >> $env:GITHUB_ENV
+      - run: node check/watch.js adparry bobross 13
+        env: { BROWSER: "${{ env.OPERA }}", EXT_DIR: zip-chrome, NOTES: "1" }
