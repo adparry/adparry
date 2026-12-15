@@ -5,7 +5,7 @@
 // Like createPlaylistTools, this is sent to the worker as source text and must not use anything outside itself.
 function createWorkerHook(options) {
   'use strict';
-  const { tools, fetch, onBlocked, setQuality = () => {}, saved = [], onSession = () => {}, now = Date.now } = options;
+  const { tools, fetch, onBlocked, setQuality = () => {}, saved = [], onSession = () => {}, onNote = () => {}, now = Date.now } = options;
   let enabled = options.enabled !== false;
 
   // If ads come back, Twitch has probably started putting them in these too: this list is the first thing to update.
@@ -46,6 +46,26 @@ function createWorkerHook(options) {
   const request = (url, init) =>
     fetch(url, { credentials: 'omit', ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
 
+  // Short notes on what happened in an ad break, for the report a viewer can copy from the popup. They name the channel,
+  // the quality and the sessions, never an address or a token. A note must never get in the way of the stream.
+  function note(player, text) {
+    try {
+      onNote({ at: now(), channel: player.channel, text });
+    } catch {}
+  }
+  // Only what changed: a state is noted once, not every two seconds.
+  function noteChange(player, kind, text) {
+    if (player.noted[kind] === text) return;
+    player.noted[kind] = text;
+    note(player, text);
+  }
+  const seconds = (ms) => `${Math.round(ms / 1000)} s`;
+  const listed = (entries) => entries.map(({ name, outcome }) => `${name} ${outcome}`).join(', ');
+  function describe(error) {
+    if (error?.name === 'TimeoutError') return `no answer in ${seconds(REQUEST_TIMEOUT_MS)}`;
+    return String(error?.message ?? error).replace(/\S*:\/\/\S*/g, 'an address').slice(0, 80);
+  }
+
   async function openSession(player, { playerType, platform }) {
     const answer = await request('https://gql.twitch.tv/gql', {
       method: 'POST',
@@ -82,22 +102,29 @@ function createWorkerHook(options) {
     return player.sessions.get(type);
   }
 
-  // Returns { type, model, from } if the session has the stream without an ad right now, else null.
-  async function readSession(player, type, wanted) {
+  // Returns { type, model, from } if the session has the stream without an ad right now, else null. `tell` gets the
+  // outcome in a few words, for the notes.
+  async function readSession(player, type, wanted, tell = () => {}) {
     const openedEarlier = player.sessions.has(type);
     try {
       const variants = await session(player, type);
       const variant = variants && tools.pickVariant(variants, wanted);
-      if (!variant) return null;
+      if (!variant) {
+        tell(variants ? 'without this quality' : 'did not open');
+        return null;
+      }
       const response = await request(variant.url);
       if (!response.ok) throw new Error(`playlist answered ${response.status}`);
       const model = tools.parseMedia(await response.text(), type.name);
       const from = tools.liveTailStart(model);
       const usable = model.segments.length > 0 && (from === 0 || model.segments.length - from >= RETURN_SEGMENTS);
+      tell(usable ? 'no ad' : model.segments.length ? 'ad' : 'empty');
       return usable ? { type, model, from } : null;
-    } catch {
+    } catch (error) {
       player.sessions.delete(type);
-      return openedEarlier ? readSession(player, type, wanted) : null; // it may have expired: try once with a new one
+      if (openedEarlier) return readSession(player, type, wanted, tell); // it may have expired: try once with a new one
+      tell(describe(error));
+      return null;
     }
   }
 
@@ -116,12 +143,15 @@ function createWorkerHook(options) {
     if (now() - player.lastKeptAt < KEEP_READING_MS) return;
     player.lastKeptAt = now();
     const sessions = {};
-    const read = async (type) => {
-      const variants = await session(player, type);
+    const waiting = waitingTypes(player).map((type) => ({ type, name: type.name, outcome: 'did not open' }));
+    const read = async (entry) => {
+      const variants = await session(player, entry.type);
       // Any quality will do: the ad belongs to the session.
-      if (variants && (await readSession(player, type, variants[0]))) sessions[type.name] = await session(player, type);
+      const found = variants && (await readSession(player, entry.type, variants[0], (outcome) => (entry.outcome = outcome)));
+      if (found) sessions[entry.name] = await session(player, entry.type);
     };
-    await Promise.all(waitingTypes(player).map(read));
+    await Promise.all(waiting.map(read));
+    noteChange(player, 'waiting', `waiting sessions: ${listed(waiting)}`);
     if (!Object.keys(sessions).length) return;
     const current = { channel: player.channel, at: now(), sessions };
     savedSessions.set(player.channel, current);
@@ -136,16 +166,25 @@ function createWorkerHook(options) {
 
   async function findAdFree(player, wanted) {
     if (now() < player.searchAgainAt) return null;
+    const asked = []; // what each session answered, for the notes
     const firstOf = (answers) => Promise.any(answers.map((answer) => answer.then((result) => result ?? Promise.reject()))).catch(() => null);
     const search = async () => {
       const waiting = waitingTypes(player);
       const others = SESSION_TYPES.filter((type) => !waiting.includes(type));
       const answers = [];
-      const ask = (types) => answers.push(...types.map((type) => readSession(player, type, wanted)));
+      const ask = (types, name) => {
+        const asking = types.map((type) => {
+          const entry = { name: name ?? type.name, outcome: 'no answer yet' };
+          asked.push(entry);
+          return readSession(player, type, wanted, (outcome) => (entry.outcome = outcome));
+        });
+        answers.push(...asking);
+        return asking;
+      };
       // A new session of the first type, in place of the one that has an ad. Unlike the others, PS4 does not start with one.
       const renew = () => {
         player.sessions.delete(waiting[0]);
-        ask([waiting[0]]);
+        ask([waiting[0]], `new ${waiting[0].name}`);
       };
       // The next step is taken when there is no answer without an ad, or none at all for a while.
       for (const step of [() => ask([waiting[0]]), () => ask([waiting[1]]), renew, () => ask(others)]) {
@@ -153,9 +192,10 @@ function createWorkerHook(options) {
         const found = await atMost(HEAD_START_MS, firstOf(answers));
         if (found) return found;
       }
-      return (await firstOf(answers)) ?? readSession(player, LAST_RESORT, wanted);
+      return (await firstOf(answers)) ?? ask([LAST_RESORT])[0];
     };
     const found = await atMost(SEARCH_TIMEOUT_MS, search());
+    noteChange(player, 'search', `asked ${listed(asked)}: ${found ? `using ${found.type.name}` : 'none without an ad'}`);
     if (found) player.goodType = found.type;
     else player.searchAgainAt = now() + RETRY_MS;
     return found;
@@ -167,6 +207,7 @@ function createWorkerHook(options) {
     const waiting = now() - at < SAVED_MS ? SESSION_TYPES.filter((type) => sessions[type.name]) : [];
     return {
       channel,
+      fromBefore: waiting.length > 0,
       masterUrl: url,
       variants: [],
       sessions: new Map(waiting.map((type) => [type, Promise.resolve(sessions[type.name])])), // type -> promise of its variants
@@ -178,11 +219,14 @@ function createWorkerHook(options) {
       last: null, // the newest playlist served: { text, at, url }
       detour: null, // set while the player is kept away from a quality because of an ad: { sawAd, at }
       leaving: null, // the quality the player was asked to leave and still asks for: { url, since, release }
+      adBreak: null, // for the notes, while ads are in the player's own playlist: { at, times, what, since }
+      noted: {}, // the last note of each kind, see noteChange
     };
   }
 
   function onMaster(player, text) {
     player.variants = tools.parseMaster(text);
+    note(player, `opened the stream: ${player.variants.length} qualities${player.fromBefore ? ', sessions from before a reload' : ''}`);
     players.push(player);
     for (const variant of player.variants) playlists.set(variant.url, { player, variant });
     if (players.length > MAX_PLAYERS) {
@@ -218,6 +262,7 @@ function createWorkerHook(options) {
     if (waited >= MOVE_MS) return null;
     const isPlaying = player.last?.url === variant.url && waited < SMOOTH_MS;
     setQuality({ master: player.masterUrl, id: target.id, how: isPlaying ? 'smooth' : 'now' });
+    noteChange(player, 'move', `asked the player to move to ${target.id} for the ad`);
     if (isPlaying) return player.last.text; // it has some seconds left to play
     let timer;
     const moved = await new Promise((resolve) => {
@@ -231,12 +276,41 @@ function createWorkerHook(options) {
   function endDetour(player) {
     player.detour = null;
     setQuality({ master: player.masterUrl, id: null });
+    player.noted.move = null;
+    note(player, 'gave the player its own quality back');
+  }
+
+  // For the notes: how long the player got each kind of playlist during a break.
+  function tally(player, what) {
+    const { adBreak } = player;
+    if (!adBreak) return;
+    if (adBreak.what) adBreak.times[adBreak.what] = (adBreak.times[adBreak.what] ?? 0) + now() - adBreak.since;
+    adBreak.what = what;
+    adBreak.since = now();
+  }
+
+  // Notes what the player is given, if that is new, and passes it on.
+  function gave(player, what, text, answer) {
+    if (player.adBreak) {
+      tally(player, what);
+      noteChange(player, 'gave', text);
+    }
+    return answer;
+  }
+
+  function endBreak(player) {
+    tally(player, null);
+    const { at, times } = player.adBreak;
+    const parts = Object.entries(times).map(([what, ms]) => `${what} ${seconds(ms)}`);
+    note(player, `back on the player's own stream after ${seconds(now() - at)}: ${parts.join(', ') || 'nothing played'}`);
+    player.adBreak = null;
   }
 
   async function onPlaylist({ player, variant }, text, signal) {
     const serve = (model, from) => {
       const served = player.serve(model, from, enabled);
       if (served) player.last = { text: served, at: now(), url: variant.url };
+      else if (player.adBreak) noteChange(player, 'gave', 'repeated the last playlist: the new one was too old');
       // If a playlist is too old to use, repeat the newest one: anything else could have numbers that go back.
       return player.last?.text ?? text;
     };
@@ -250,6 +324,11 @@ function createWorkerHook(options) {
     const liveAgain = liveCount >= RETURN_SEGMENTS;
     const inAd = tailStart > 0 && !liveAgain;
     const adAnnounced = own.announced.some(({ discontinuity }) => discontinuity);
+    if (inAd && enabled && !player.adBreak) {
+      player.adBreak = { at: now(), times: {}, what: null, since: now() };
+      player.noted = { waiting: player.noted.waiting };
+      note(player, `ad break at ${variant.id || `${variant.height}p`}`);
+    }
 
     if (enabled && (inAd || adAnnounced)) {
       const { target, canStay } = (await qualityForAd(player, variant)) ?? {};
@@ -259,9 +338,10 @@ function createWorkerHook(options) {
         // Auto would go up to 1440p in the middle of the ad, and a player that waits for a playlist cannot turn back.
         player.detour = { sawAd: false, at: now() };
         setQuality({ master: player.masterUrl, id: target.id, how: 'limit' });
+        note(player, `kept the player at ${target.id} or lower for the ad`);
       }
       const answer = target && !canWait && (await moveAway(player, variant, target, text));
-      if (inAd && answer) return answer;
+      if (inAd && answer) return gave(player, 'quality change', 'gave the player time to change its quality', answer);
     }
     if (player.detour) {
       player.detour.sawAd ||= inAd;
@@ -271,17 +351,21 @@ function createWorkerHook(options) {
 
     if (inAd && enabled) {
       const backup = await findAdFree(player, variant);
-      if (signal?.aborted) return text; // the player gave up on this request: nobody will see the answer
+      if (signal?.aborted) {
+        noteChange(player, 'gave', 'the player stopped waiting for a playlist');
+        return text; // the player gave up on this request: nobody will see the answer
+      }
       if (backup) {
         if (player.showing !== 'backup') onBlocked();
         player.showing = 'backup';
         keepReading(player); // a break can last for minutes, and the spare has to stay ready
-        return serve(backup.model, backup.from);
+        const answer = serve(backup.model, backup.from);
+        return gave(player, 'second stream', `playing the second stream (${backup.type.name})`, answer);
       }
       const { last } = player;
       if (player.showing === 'backup' && last.url === variant.url && now() - last.at < HOLD_MS) {
         player.searchAgainAt = 0;
-        return last.text;
+        return gave(player, 'last playlist', 'repeating the last playlist until the second stream answers', last.text);
       }
     }
 
@@ -289,11 +373,12 @@ function createWorkerHook(options) {
     if (tailStart === 0 || (liveAgain && player.showing !== 'ad')) {
       if (player.showing !== 'live') player.searchAgainAt = 0;
       player.showing = 'live';
+      if (player.adBreak) endBreak(player);
       if (enabled) keepReading(player); // never throws, and the player does not wait for it
       return serve(own, tailStart);
     }
     player.showing = 'ad'; // once an ad is on screen it plays out, unless an ad-free session turns up
-    return serve(own);
+    return gave(player, 'ad', 'playing the ad: no stream without it', serve(own));
   }
 
   async function hookedFetch(input, init) {
@@ -303,7 +388,16 @@ function createWorkerHook(options) {
     const player = channel && createPlayer(url, channel);
     const firstRead = player && enabled && atMost(FIRST_READ_MS, keepReading(player)); // at the same time as the request itself
     const response = await fetch(input, init);
-    if ((!channel && !playlist) || !response.ok) return response;
+    if (!channel && !playlist) {
+      // Should Twitch move the player to a playlist it did not list, its ads would play: worth a note.
+      const inBreak = /\.m3u8(?:$|[?#])/.test(url) && players.find((one) => one.adBreak);
+      if (inBreak) noteChange(inBreak, 'unknown', 'the player asked for a playlist that AdParry did not know');
+      return response;
+    }
+    if (!response.ok) {
+      if (playlist?.player.adBreak) note(playlist.player, `Twitch answered ${response.status} to the player's own playlist`);
+      return response;
+    }
 
     const text = await response.text();
     let body = text;
@@ -312,6 +406,8 @@ function createWorkerHook(options) {
       body = player ? onMaster(player, text) : await onPlaylist(playlist, text, init?.signal ?? input?.signal);
     } catch (error) {
       console.warn('[AdParry] left a playlist unchanged:', error);
+      const owner = player || playlist.player;
+      note(owner, `left a playlist unchanged: ${describe(error)}`);
     }
     const headers = new Headers(response.headers);
     headers.delete('content-length');

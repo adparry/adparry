@@ -23,3 +23,11 @@ footer { display: flex; gap: 16px; padding: 10px 16px; border-top: 1px solid var
 footer a { color: inherit; }
 footer a:hover, footer a:focus-visible { color: var(--text); }
 #version { margin-left: auto; }
+footer button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+footer button:hover, footer button:focus-visible { color: var(--text); }
+.report { padding: 0 16px 12px; color: var(--muted); font-size: 12px; }
+.report p { margin: 0 0 6px; }
+.report summary { cursor: pointer; }
+.report pre { max-height: 220px; margin: 6px 0; padding: 6px; overflow: auto; border: 1px solid var(--line); color: var(--text); font-size: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.report details button { padding: 2px 8px; border: 1px solid var(--line); border-radius: 4px; background: none; color: inherit; font: inherit; cursor: pointer; }
+body:has(details[open]) { width: 440px; }
