@@ -4,15 +4,16 @@ on:
 permissions:
   contents: read
 jobs:
-  kinds:
+  replay:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2, 3, 4, 5]
+        channels: [bobross summit1g, bobross trymacs, bobross maximilian_dood, bobross fubgun, bobross peter, bobross theburntpeanut_247]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
-      - run: node check/kinds.js 22 ${{ matrix.part }} 6
+      - run: echo "computer in $(curl -s https://ipinfo.io/region)"
+      - run: node check/replay.js extension/src 50 $(echo ${{ matrix.channels }} | tr ' ' ,)
