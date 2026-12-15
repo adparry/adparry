@@ -39,7 +39,7 @@ Until the stores have approved it, you can install it by hand. That takes about 
 
 Use only one Twitch ad blocker at a time. They all change the same part of the page and get in each other's way.
 
-<details open>
+<details open markdown="1">
 <summary><b>Install it by hand</b></summary>
 
 1. Download `adparry-<version>.zip` from the [latest release](https://github.com/adparry/adparry/releases/latest) and
