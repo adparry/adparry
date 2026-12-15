@@ -50,4 +50,10 @@ change('  const players = [];', `  const spareTypes = ${spares ? "[['site', 'ps4
     if (list.length) console.log('[diag] spares:', (await Promise.all(list.map(({ spare }) => readSpare(spare)))).join('  '));
   }
   const players = [];`);
+// What happens after a switch: playlists the hook does not know, playlists too old to use, and hiccups.
+change('const playlist = playlists.get(url);', `const playlist = playlists.get(url);
+    if (!channel && !playlist && /\\.m3u8/.test(url)) console.log('[diag] playlist not known', new URL(url).host);`);
+change('const served = player.serve(model, from, enabled);', `const served = player.serve(model, from, enabled);
+      if (!served) console.log('[diag] too old, repeating the last playlist');`);
+change("player.searchAgainAt = 0;\n        return last.text;", "player.searchAgainAt = 0; console.log('[diag] hiccup, holding the last playlist');\n        return last.text;");
 fs.writeFileSync(file, code);

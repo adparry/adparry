@@ -4,16 +4,16 @@ on:
 permissions:
   contents: read
 jobs:
-  replay:
+  watch:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
-        channels: [bobross summit1g, bobross trymacs, bobross maximilian_dood, bobross fubgun, bobross peter, bobross theburntpeanut_247]
+        run: [adparry-1, adparry-2, adparry-3, adparry-4, none]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
-      - run: echo "computer in $(curl -s https://ipinfo.io/region)"
-      - run: node check/replay.js extension/src 50 $(echo ${{ matrix.channels }} | tr ' ' ,)
+      - run: node check/diag.js
+      - run: xvfb-run --auto-servernum --server-args="-screen 0 1600x900x24" node check/watch.js ${{ matrix.run == 'none' && 'none' || 'adparry' }} bobross 38
