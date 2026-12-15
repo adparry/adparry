@@ -6,33 +6,111 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks! Please check first that AdParry is on, that it is up to date, and that no other Twitch ad blocker is running.
-        Don't post your Twitch login, tokens or other private data here. Everyone can read this.
+        Thanks! These questions let me watch the same channel the way you did. Most of them take one click.
+        Everyone can read this page, so don't post your Twitch login, tokens or other private details.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you start
+      options:
+        - label: AdParry is switched on in its popup.
+          required: true
+        - label: I reloaded the Twitch tab after installing or updating AdParry.
+          required: true
+
+  # The ad
   - type: input
     id: channel
     attributes: { label: Channel, placeholder: twitch.tv/... }
     validations: { required: true }
   - type: input
     id: time
-    attributes: { label: When was it?, placeholder: "14 December 2026, 20:15, Copenhagen time" }
+    attributes: { label: "When was it?", description: "With your time zone or city.", placeholder: "15 December, 14:20, New York time" }
     validations: { required: true }
   - type: dropdown
     id: moment
-    attributes: { label: Where in the stream?, options: [Right after I opened it, In the middle, Both, Not sure] }
+    attributes:
+      label: Where in the stream?
+      description: In the middle of a stream, Twitch usually writes "... is taking an ad break" above the ad.
+      options: [Right after I opened it, In the middle, Both, Not sure]
     validations: { required: true }
   - type: dropdown
     id: result
     attributes:
       label: What did you see?
-      options: [The whole ad, Part of an ad, The stream froze or went black, Something else]
+      options: [The whole ad break, "The first part, then the stream came back", The stream froze or went black, Something else]
     validations: { required: true }
   - type: input
-    id: versions
-    attributes: { label: AdParry version and browser, description: The version is at the bottom of AdParry's popup., placeholder: "1.2.0, Chrome 158 on Windows" }
+    id: length
+    attributes: { label: "How long was the ad on screen?", placeholder: "about 30 seconds" }
+    validations: { required: true }
+  - type: dropdown
+    id: counter
+    attributes:
+      label: Did the number in AdParry's popup go up?
+      description: It goes up when AdParry switches away from an ad. Look before and after the ad.
+      options: ["Yes", "No", I didn't look]
+    validations: { required: true }
+  - type: dropdown
+    id: again
+    attributes:
+      label: Does it happen again?
+      options: [Every time I open this channel, Sometimes, It happened once so far, I didn't try]
+    validations: { required: true }
+
+  # Your setup
+  - type: input
+    id: version
+    attributes: { label: AdParry version, description: "It's at the bottom of AdParry's popup.", placeholder: v1.2.1 }
+    validations: { required: true }
+  - type: dropdown
+    id: install
+    attributes:
+      label: Where did you install AdParry from?
+      options: ["The Chrome, Firefox or Edge add-on store", "By hand, from a zip on GitHub"]
+    validations: { required: true }
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and system
+      description: The exact browser, for example Opera GX or Brave, and its version, which is under About in the browser's menu.
+      placeholder: Chrome 158 on Windows 11
+    validations: { required: true }
+  - type: dropdown
+    id: login
+    attributes: { label: "Were you logged in to Twitch?", options: ["Yes", "No"] }
+    validations: { required: true }
+  - type: dropdown
+    id: private
+    attributes:
+      label: Was it a private window?
+      options: ["No", "Yes, and AdParry is allowed in private windows", "Yes, but I'm not sure AdParry is allowed there"]
+    validations: { required: true }
+  - type: dropdown
+    id: vpn
+    attributes:
+      label: Was a VPN or proxy on?
+      description: Twitch sends different ads to different internet addresses.
+      options: ["No", "Yes, the one built into my browser", "Yes, another VPN or proxy", Not sure]
+    validations: { required: true }
+  - type: textarea
+    id: extensions
+    attributes:
+      label: Other extensions and ad blockers
+      description: >-
+        Every other extension that is on for Twitch, including scripts in Tampermonkey or similar, and whether your
+        browser's own ad blocker is on (Opera and Brave have one). Write "none" if there are none.
+      placeholder: uBlock Origin, 7TV. Opera's ad blocker is off.
+    validations: { required: true }
+  - type: dropdown
+    id: quality
+    attributes: { label: Quality setting in the player, options: [Auto, 1440p, 1080p, 720p or lower, Not sure] }
     validations: { required: true }
   - type: input
     id: country
-    attributes: { label: Country, description: Optional. Twitch serves different ads in different countries. }
+    attributes: { label: Country, description: "Optional. Twitch serves different ads in different countries." }
   - type: textarea
     id: more
-    attributes: { label: Anything else?, description: "For example your quality setting (Auto, 1080p, 1440p), other extensions, or a VPN." }
+    attributes:
+      label: Anything else?
+      description: A screenshot of the ad helps. Crop out your username and anything else private.

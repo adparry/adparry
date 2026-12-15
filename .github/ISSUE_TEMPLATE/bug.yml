@@ -8,12 +8,24 @@ body:
     validations: { required: true }
   - type: textarea
     id: steps
-    attributes: { label: How can I make it happen? }
+    attributes: { label: "How can I make it happen?", description: "For example the channel and what you clicked." }
   - type: dropdown
     id: without
-    attributes: { label: Does it also happen with AdParry turned off?, options: ["No", "Yes", "I didn't try"] }
+    attributes: { label: "Does it also happen with AdParry turned off?", options: ["No", "Yes", "I didn't try"] }
     validations: { required: true }
   - type: input
-    id: versions
-    attributes: { label: AdParry version and browser, placeholder: "1.2.0, Firefox 150 on Linux" }
+    id: version
+    attributes: { label: AdParry version, description: "It's at the bottom of AdParry's popup.", placeholder: v1.2.1 }
     validations: { required: true }
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and system
+      description: The exact browser, for example Opera GX or Brave, and its version, which is under About in the browser's menu.
+      placeholder: Firefox 150 on Linux
+    validations: { required: true }
+  - type: textarea
+    id: extensions
+    attributes:
+      label: Other extensions and ad blockers
+      description: Every other extension that is on for Twitch, and whether your browser's own ad blocker is on.
