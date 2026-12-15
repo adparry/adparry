@@ -4,16 +4,27 @@ on:
 permissions:
   contents: read
 jobs:
-  watch:
-    runs-on: ubuntu-latest
-    timeout-minutes: 50
-    strategy:
-      fail-fast: false
-      matrix:
-        run: [adparry-1, adparry-2, adparry-3, adparry-4, none]
+  opera:
+    runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
       - run: node check/diag.js
-      - run: xvfb-run --auto-servernum --server-args="-screen 0 1600x900x24" node check/watch.js ${{ matrix.run == 'none' && 'none' || 'adparry' }} bobross 38
+      - name: Install Opera GX
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://net.geo.opera.com/opera_gx/stable/windows" -OutFile "$env:RUNNER_TEMP\OperaGXSetup.exe"
+          Start-Process "$env:RUNNER_TEMP\OperaGXSetup.exe" -ArgumentList "--silent","--allusers=0","--launchopera=0","--setdefaultbrowser=0","--import-browser-data=0" -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs\Opera GX" -Recurse -Filter opera.exe | Where-Object { $_.DirectoryName -match '\\\d+\.' } | Select-Object -First 1
+          Get-ChildItem "$env:LOCALAPPDATA\Programs\Opera GX" | Format-Table Name
+          "OPERA=$($exe.FullName)" >> $env:GITHUB_ENV
+      - name: Load through the pipe
+        run: node check/watch.js adparry bobross 2
+        env: { BROWSER: "${{ env.OPERA }}" }
+        continue-on-error: true
+      - name: Load with the switch
+        run: node check/watch.js adparry bobross 2
+        env: { BROWSER: "${{ env.OPERA }}", LOAD_FLAG: "1" }
+        continue-on-error: true

@@ -23,7 +23,13 @@ function print(line) {
   const where = await fetch('https://ipinfo.io/json').then((r) => r.json()).then((r) => `${r.country} ${r.region}`).catch(() => 'unknown');
   console.log(`computer in: ${where}; ${mode} on ${channel} for ${minutes} minutes`);
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'profile-'));
-  const chrome = spawn('google-chrome', [`--user-data-dir=${profile}`, '--remote-debugging-pipe', '--enable-unsafe-extension-debugging', '--no-first-run', '--no-default-browser-check', '--mute-audio', '--autoplay-policy=no-user-gesture-required', '--window-size=1600,900', 'about:blank'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+  // BROWSER: another Chromium browser, such as Opera GX. LOAD_FLAG=1 loads the extension with a switch instead of the pipe.
+  const browser = process.env.BROWSER || 'google-chrome';
+  const flagLoad = mode === 'adparry' && process.env.LOAD_FLAG === '1';
+  const args = [`--user-data-dir=${profile}`, '--remote-debugging-pipe', '--enable-unsafe-extension-debugging', '--no-first-run', '--no-default-browser-check', '--mute-audio', '--autoplay-policy=no-user-gesture-required', '--window-size=1600,900'];
+  if (flagLoad) args.push(`--load-extension=${path.resolve('ext-diag')}`, '--disable-features=DisableLoadExtensionCommandLineSwitch');
+  console.log(`browser: ${browser}`);
+  const chrome = spawn(browser, [...args, 'about:blank'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
   const waiting = new Map();
   let buffer = '';
   let id = 0;
@@ -61,7 +67,8 @@ function print(line) {
     }
   });
   try {
-    if (mode === 'adparry') await send('Extensions.loadUnpacked', { path: path.resolve('ext-diag') });
+    console.log('browser version:', (await send('Browser.getVersion')).product);
+    if (mode === 'adparry' && !flagLoad) await send('Extensions.loadUnpacked', { path: path.resolve('ext-diag') });
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     await send('Page.enable', {}, sessionId);
