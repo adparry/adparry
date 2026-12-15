@@ -6,7 +6,11 @@ permissions:
 jobs:
   opera:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [adparry-1, adparry-2, adparry-3, none]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -20,11 +24,6 @@ jobs:
           $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs\Opera GX" -Recurse -Filter opera.exe | Where-Object { $_.DirectoryName -match '\\\d+\.' } | Select-Object -First 1
           Get-ChildItem "$env:LOCALAPPDATA\Programs\Opera GX" | Format-Table Name
           "OPERA=$($exe.FullName)" >> $env:GITHUB_ENV
-      - name: Load through the pipe
-        run: node check/watch.js adparry bobross 2
+      - name: Watch
+        run: node check/watch.js ${{ matrix.run == 'none' && 'none' || 'adparry' }} bobross 36
         env: { BROWSER: "${{ env.OPERA }}" }
-        continue-on-error: true
-      - name: Load with the switch
-        run: node check/watch.js adparry bobross 2
-        env: { BROWSER: "${{ env.OPERA }}", LOAD_FLAG: "1" }
-        continue-on-error: true
