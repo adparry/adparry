@@ -13,6 +13,17 @@
   const workerPorts = new Set();
   let enabled = true;
   let bridge = null;
+  const early = []; // notes from before the extension side is there
+  const noted = new Set();
+
+  // A note for "Report an ad", once per page: these mean that AdParry cannot change this player, so its ads play.
+  function note(text) {
+    if (noted.has(text)) return;
+    noted.add(text);
+    const message = { note: { at: Date.now(), channel: location.pathname.split('/')[1] ?? '', text } };
+    if (bridge) bridge.postMessage(message);
+    else early.push(message);
+  }
 
   // The extension side hands us a private port as soon as both scripts are loaded.
   window.addEventListener('message', function takePort(event) {
@@ -20,6 +31,7 @@
     event.stopImmediatePropagation();
     window.removeEventListener('message', takePort);
     bridge = event.ports[0];
+    for (const message of early.splice(0)) bridge.postMessage(message);
     bridge.onmessage = ({ data }) => {
       enabled = data.enabled !== false;
       for (const port of workerPorts) port.postMessage({ enabled });
@@ -137,7 +149,11 @@
 
   // Returns a blob URL for the patched worker, or null to leave the worker alone.
   function patch(url, options) {
-    if (!isTwitchBlob(url) || options?.type === 'module') return null;
+    if (!isTwitchBlob(url)) return null;
+    if (options?.type === 'module') {
+      note('Twitch started a worker that AdParry cannot change (a module worker)');
+      return null;
+    }
     try {
       const request = new XMLHttpRequest();
       request.open('GET', url, false); // a worker is created synchronously, so its source is read that way too
@@ -147,6 +163,7 @@
       return URL.createObjectURL(new Blob([prefix, request.responseText], { type: 'text/javascript' }));
     } catch (error) {
       console.warn('[AdParry] could not patch the player, ads will play:', error);
+      note(`could not change the player: ${String(error?.message ?? error).replace(/\S*:\/\/\S*/g, 'an address').slice(0, 80)}`);
       return null;
     }
   }

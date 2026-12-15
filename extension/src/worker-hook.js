@@ -37,6 +37,7 @@ function createWorkerHook(options) {
   const MOVE_MS = 5000; // time the player gets to move to a quality that the second session has
   const SMOOTH_MS = 3000; // the first part of that time, in which it can go on playing what it has
   const MAX_PLAYERS = 8;
+  const QUIET_MS = 10_000; // a player in a break that asks for nothing for this long has been closed, see onPlaylist
 
   const players = []; // one per master playlist the page loads
   const playlists = new Map(); // playlist URL -> { player, variant }
@@ -50,9 +51,10 @@ function createWorkerHook(options) {
   // the quality and the sessions, never an address or a token. A note must never get in the way of the stream.
   function note(player, text) {
     try {
-      onNote({ at: now(), channel: player.channel, text });
+      onNote({ at: now(), channel: player?.channel ?? '', text });
     } catch {}
   }
+  let notedOddStream = false;
   // Only what changed: a state is noted once, not every two seconds.
   function noteChange(player, kind, text) {
     if (player.noted[kind] === text) return;
@@ -207,6 +209,7 @@ function createWorkerHook(options) {
     const waiting = now() - at < SAVED_MS ? SESSION_TYPES.filter((type) => sessions[type.name]) : [];
     return {
       channel,
+      kind: playerKind(url),
       fromBefore: waiting.length > 0,
       masterUrl: url,
       variants: [],
@@ -224,9 +227,21 @@ function createWorkerHook(options) {
     };
   }
 
+  // The kind of player, such as "site", or "picture-by-picture" for the small one next to an ad. Only this one field is
+  // read from the token, and it is used for the notes alone.
+  function playerKind(url) {
+    try {
+      const kind = JSON.parse(new URL(url).searchParams.get('token')).player_type;
+      return /^[\w-]{1,30}$/.test(kind) ? kind : null;
+    } catch {
+      return null;
+    }
+  }
+
   function onMaster(player, text) {
     player.variants = tools.parseMaster(text);
-    note(player, `opened the stream: ${player.variants.length} qualities${player.fromBefore ? ', sessions from before a reload' : ''}`);
+    const kind = player.kind ? ` for the ${player.kind} player` : '';
+    note(player, `opened the stream${kind}: ${player.variants.length} qualities${player.fromBefore ? ', waiting sessions ready' : ''}`);
     players.push(player);
     for (const variant of player.variants) playlists.set(variant.url, { player, variant });
     if (players.length > MAX_PLAYERS) {
@@ -298,15 +313,19 @@ function createWorkerHook(options) {
     return answer;
   }
 
-  function endBreak(player) {
-    tally(player, null);
-    const { at, times } = player.adBreak;
+  // `how`: 'live' when the player's own stream is back, 'quiet' when the player stopped asking for playlists.
+  function endBreak(player, how) {
+    if (how === 'live') tally(player, null);
+    const { at, since, times } = player.adBreak;
     const parts = Object.entries(times).map(([what, ms]) => `${what} ${seconds(ms)}`);
-    note(player, `back on the player's own stream after ${seconds(now() - at)}: ${parts.join(', ') || 'nothing played'}`);
+    const ended = how === 'live' ? "back on the player's own stream" : 'this player stopped asking for playlists';
+    note(player, `${ended} after ${seconds((how === 'live' ? now() : since) - at)}: ${parts.join(', ') || 'nothing played'}`);
     player.adBreak = null;
   }
 
   async function onPlaylist({ player, variant }, text, signal) {
+    // Twitch can play a break in a player of its own and close it afterwards: that break is over too.
+    for (const other of players) if (other.adBreak && other !== player && now() - other.adBreak.since > QUIET_MS) endBreak(other, 'quiet');
     const serve = (model, from) => {
       const served = player.serve(model, from, enabled);
       if (served) player.last = { text: served, at: now(), url: variant.url };
@@ -373,7 +392,7 @@ function createWorkerHook(options) {
     if (tailStart === 0 || (liveAgain && player.showing !== 'ad')) {
       if (player.showing !== 'live') player.searchAgainAt = 0;
       player.showing = 'live';
-      if (player.adBreak) endBreak(player);
+      if (player.adBreak) endBreak(player, 'live');
       if (enabled) keepReading(player); // never throws, and the player does not wait for it
       return serve(own, tailStart);
     }
@@ -388,6 +407,11 @@ function createWorkerHook(options) {
     const player = channel && createPlayer(url, channel);
     const firstRead = player && enabled && atMost(FIRST_READ_MS, keepReading(player)); // at the same time as the request itself
     const response = await fetch(input, init);
+    if (!channel && !notedOddStream && /^https:\/\/usher\.ttvnw\.net\/(?!vod\/)/.test(url)) {
+      // A live stream that AdParry cannot read: its ads would play.
+      notedOddStream = true;
+      note(null, 'the player opened a stream in a way that AdParry does not know');
+    }
     if (!channel && !playlist) {
       // Should Twitch move the player to a playlist it did not list, its ads would play: worth a note.
       const inBreak = /\.m3u8(?:$|[?#])/.test(url) && players.find((one) => one.adBreak);

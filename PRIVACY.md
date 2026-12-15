@@ -14,9 +14,9 @@ Two things, in your browser's own extension storage:
 
 They never leave your browser. Removing the extension deletes them.
 
-Notes on the last ad breaks, for reports, in the browser's memory: when each break started and ended, the channel, the
-quality, which extra copies of the stream AdParry tried and whether they had an ad, errors, and whether you were logged in
-to Twitch. They hold no addresses, tokens or user names. AdParry keeps the last 60, writes none of them to disk and keeps
+Notes on the last ad breaks, for reports, in the browser's memory: when each break started and ended, when Twitch showed an
+ad on screen, the channel, the quality, which extra copies of the stream AdParry tried and whether they had an ad, errors,
+and whether you were logged in to Twitch. They hold no addresses, tokens or user names. AdParry keeps the last 60, writes none of them to disk and keeps
 none from private windows. Closing the browser deletes them. The popup shows them under **See the notes**, and can delete
 them.
 
