@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.2 (15 December 2026)
 
 - **Report an ad** in the popup copies AdParry's notes on the last ad breaks and opens the report form on GitHub, where you
   paste them. The notes show what AdParry tried, so that an ad that got through can be fixed faster. They stay in your
