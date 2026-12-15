@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Report an ad** in the popup copies AdParry's notes on the last ad breaks and opens the report form on GitHub, where you
+  paste them. The notes show what AdParry tried, so that an ad that got through can be fixed faster. They stay in your
+  browser until you paste them, none are kept from private windows, and closing the browser deletes them.
+
 ## 1.2.1 (15 December 2026)
 
 - AdParry now keeps a spare second session ready. If both have an ad, it opens a new one before it tries other kinds of

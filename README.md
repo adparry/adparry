@@ -23,7 +23,8 @@
 - **Replaces ads with the live stream**, both when you open a stream and in the middle of one. You don't miss what
   happens during the break.
 - **No proxy, no account, no tracking.** It talks to Twitch and to nobody else.
-- **One permission**, `storage`, for the on/off switch and the counter. It only runs on `www.twitch.tv`.
+- **One permission**, `storage`, for the on/off switch, the counter and the notes for reports. It only runs on
+  `www.twitch.tv`.
 - **Fails safely.** If it can't avoid an ad, the ad plays. It won't freeze your stream to hide one.
 
 ## Install
@@ -65,9 +66,10 @@ Use only one Twitch ad blocker at a time. They all change the same part of the p
 
 ## Saw an ad?
 
-Twitch changes how it serves ads every few weeks, so this will happen.
-[Report it here](https://github.com/adparry/adparry/issues/new/choose) with the channel, the time, and whether it was at the
-start or in the middle of the stream. That is what makes a fast fix possible.
+Twitch changes how it serves ads every few weeks, so this will happen. Open AdParry's popup and click **Report an ad**. It
+copies AdParry's notes on the last ad breaks and opens the
+[report form](https://github.com/adparry/adparry/issues/new?template=ad.yml), where you paste them. The notes show what
+AdParry tried, which is what makes a fast fix possible. You can read them first in the popup, under **See the notes**.
 
 ## How it works
 
@@ -86,7 +88,7 @@ The code is small, has no dependencies and is not minified, so you can read all 
 | [`main-world.js`](extension/src/main-world.js) | Puts the hook in front of Twitch's player |
 | [`worker-hook.js`](extension/src/worker-hook.js) | Spots ads and fetches the second session |
 | [`playlist.js`](extension/src/playlist.js) | Reads the playlists and joins the two sessions without a gap |
-| [`bridge.js`](extension/src/bridge.js), [`background.js`](extension/src/background.js) | The on/off switch and the counter |
+| [`bridge.js`](extension/src/bridge.js), [`background.js`](extension/src/background.js) | The on/off switch, the counter and the notes for reports |
 
 ## Privacy
 

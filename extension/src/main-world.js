@@ -113,6 +113,7 @@
       saved,
       onSession: (session) => port?.postMessage({ session }),
       onBlocked: () => port?.postMessage({ blocked: true }),
+      onNote: (note) => port?.postMessage({ note }),
       setQuality: (quality) => port?.postMessage({ quality }),
     });
     self.fetch = hook.fetch;
@@ -164,6 +165,7 @@
       this.addEventListener('message', ({ data }) => remote.fromPlayer(data));
       port1.onmessage = ({ data }) => {
         if (data.blocked) bridge?.postMessage('blocked');
+        if (data.note) bridge?.postMessage({ note: data.note });
         if (data.quality) remote.set(data.quality);
         if (data.session) saveSession(data.session);
       };

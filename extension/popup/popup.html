@@ -15,9 +15,18 @@
     </label>
     <p class="count"><output id="blocked">0</output> <span id="unit">ad breaks blocked</span></p>
     <footer>
-      <a href="https://github.com/adparry/adparry/issues/new/choose" target="_blank" rel="noopener">Saw an ad?</a>
+      <button id="report" type="button">Report an ad</button>
       <span id="version"></span>
     </footer>
+    <section class="report">
+      <p id="hint">Copies AdParry's notes on the last ad breaks and opens the report form on GitHub. Paste them there.</p>
+      <details id="noted">
+        <summary>See the notes</summary>
+        <pre id="notes"></pre>
+        <button id="forget" type="button">Forget the notes</button>
+      </details>
+    </section>
+    <script src="report.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

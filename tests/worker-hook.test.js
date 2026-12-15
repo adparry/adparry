@@ -15,11 +15,11 @@ const MASTER = 'https://usher.ttvnw.net/api/v2/channel/hls/somechannel.m3u8?sig=
 // `joinsBreak`, a backup session gets the viewer's ads unless it was read before the viewer's own session was. One that was
 // read in time still gets its `backupAds`.
 // `before` is the outcome of an earlier visit: the page was loaded again, and Twitch still remembers that visit.
-async function watch({ ads = [], backupAds = {}, freshAds = 0, joinsBreak = false, from = 5000, polls = 60, fmp4 = false, down = () => false, slow = () => false, expired = () => false, at = {}, ownVariants, quality = () => '1080p60', enabled = true, page, before, master: masterUrl = MASTER }) {
+async function watch({ ads = [], backupAds = {}, freshAds = 0, joinsBreak = false, from = 5000, polls = 60, fmp4 = false, down = () => false, slow = () => false, expired = () => false, at = {}, ownVariants, quality = () => '1080p60', enabled = true, page, before, master: masterUrl = MASTER, noteFails = false }) {
   // `page` stands in for the page's side of a quality change: the viewer watches `page.quality`.
   // With `page.auto` it starts at 360p and goes to 1440p at once, or as high as `page.ceiling`. As recorded, Auto only
   // looks at its ceiling between two requests: one that is not answered keeps it waiting.
-  const state = { head: from, clock: before?.clock ?? 0, blocked: 0, requests: [], moves: [], hows: [], firstRead: { ...before?.firstRead }, ownRead: Boolean(before), saved: before?.saved ?? [], opened: { ...before?.opened } };
+  const state = { head: from, clock: before?.clock ?? 0, blocked: 0, notes: [], requests: [], moves: [], hows: [], firstRead: { ...before?.firstRead }, ownRead: Boolean(before), saved: before?.saved ?? [], opened: { ...before?.opened } };
   let moved = () => {};
   const setQuality = ({ master: url, id, how }) => {
     assert.equal(url, masterUrl);
@@ -67,7 +67,11 @@ async function watch({ ads = [], backupAds = {}, freshAds = 0, joinsBreak = fals
     return new Response(media({ session, id: file.replace('.m3u8', ''), head: state.head, joined, ads: sessionAds, fmp4 }));
   };
   const onSession = (session) => (state.saved = JSON.parse(JSON.stringify([session])));
-  const hook = createWorkerHook({ tools: createPlaylistTools(), fetch, enabled, saved: state.saved, onSession, now: () => state.clock, onBlocked: () => state.blocked++, setQuality });
+  const onNote = (note) => {
+    if (noteFails) throw new Error('port closed');
+    state.notes.push(note);
+  };
+  const hook = createWorkerHook({ tools: createPlaylistTools(), fetch, enabled, saved: state.saved, onSession, onNote, now: () => state.clock, onBlocked: () => state.blocked++, setQuality });
   const viewer = createViewer();
   const asked = performance.now();
   await hook.fetch(masterUrl);
@@ -402,4 +406,71 @@ test('other requests pass straight through', async () => {
   const init = { method: 'POST' };
   assert.equal(await hook.fetch('https://example.com/a.ts', init), answer);
   assert.deepEqual(seen, [['https://example.com/a.ts', init]]);
+});
+
+// The notes for "Report an ad" in the popup.
+const texts = (state) => state.notes.map(({ text }) => text);
+const ONE_BREAK = [
+  'waiting sessions: ps4 no ad, ps4-spare no ad',
+  'opened the stream: 4 qualities',
+  'ad break at 1080p60',
+  'asked ps4 no ad: using ps4',
+  'playing the second stream (ps4)',
+  "back on the player's own stream after 42 s: second stream 42 s",
+];
+
+test('the notes say how an ad break went, once each', async () => {
+  const { state } = await watch({ ads: MID_ROLL });
+  assert.deepEqual(texts(state), ONE_BREAK);
+  assert.ok(state.notes.every(({ channel }) => channel === 'somechannel'));
+  assert.deepEqual(state.notes.map(({ at }) => at), [0, 0, 20_000, 20_000, 20_000, 62_000]);
+});
+
+test('the notes say which sessions had the ad, and when it played', async () => {
+  const everywhere = { ps4: MID_ROLL, ps5: MID_ROLL, embed: MID_ROLL, popout: MID_ROLL, android: MID_ROLL };
+  const { state } = await watch({ ads: MID_ROLL, backupAds: everywhere });
+  assert.deepEqual(texts(state).slice(3), [
+    'asked ps4 ad, ps4-spare ad, new ps4 ad, ps5 ad, embed ad, popout ad, autoplay ad: none without an ad',
+    'playing the ad: no stream without it',
+    "back on the player's own stream after 60 s: ad 60 s",
+  ]);
+  const renewed = await watch({ ads: MID_ROLL, backupAds: { 'ps4-1': MID_ROLL, 'ps4-2': MID_ROLL } });
+  assert.ok(texts(renewed.state).includes('asked ps4 ad, ps4-spare ad, new ps4 no ad: using ps4'));
+});
+
+test('the notes say when the player asks for a playlist that AdParry does not know', async () => {
+  const { state } = await watch({ ads: MID_ROLL, at: { 14: (hook) => hook.fetch(`${host}/elsewhere/1080p60.m3u8`), 40: (hook) => hook.fetch(`${host}/elsewhere/720p60.m3u8`) } });
+  assert.equal(texts(state).filter((text) => text.includes('did not know')).length, 1, 'only during a break');
+});
+
+test('the notes follow a quality change for the ad', async () => {
+  const { state } = await watch({ ads: MID_ROLL, ownVariants: WITH_1440P, page: { wish: '1440p60' }, fmp4: true });
+  assert.deepEqual(texts(state).filter((text) => text.includes('quality') || text.includes('move')), [
+    'asked the player to move to 1080p60 for the ad',
+    'gave the player its own quality back',
+  ]);
+});
+
+test('the notes hold no addresses and no tokens', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const notes = [];
+  const tools = { ...createPlaylistTools(), parseMedia() { throw new Error('could not read https://edge.example/own.m3u8?sig=1&token=secret'); } };
+  const fetch = async (url) => new Response(String(url).startsWith('https://usher.') ? master('own') : '#EXTM3U');
+  const hook = createWorkerHook({ tools, fetch, enabled: false, onNote: (note) => notes.push(note), onBlocked() {} });
+  await hook.fetch(MASTER);
+  await hook.fetch(`${host}/own/1080p60.m3u8`);
+  assert.deepEqual(notes.map(({ text }) => text), ['opened the stream: 4 qualities', 'left a playlist unchanged: could not read an address']);
+  for (const options of [{ ads: MID_ROLL }, { ads: PRE_ROLL, joinsBreak: true }, { ads: MID_ROLL, expired: (url, state) => url.includes('/ps4-1/') && state.head > 5012 }]) {
+    const { state } = await watch(options);
+    for (const text of texts(state)) assert.doesNotMatch(text, /:\/\/|sig=|token=|ttvnw|mine/, text);
+  }
+});
+
+test('a note that cannot be sent does not get in the way', async () => {
+  for (const ads of [PRE_ROLL, MID_ROLL]) {
+    const { viewer, state, adsPlayed } = await watch({ ads, noteFails: true });
+    assert.equal(adsPlayed, 0);
+    viewer.assertSeamless();
+    assert.equal(state.blocked, 1);
+  }
 });
