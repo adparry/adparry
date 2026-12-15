@@ -4,16 +4,15 @@ on:
 permissions:
   contents: read
 jobs:
-  chrome:
+  kinds:
     runs-on: ubuntu-latest
-    timeout-minutes: 32
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        copy: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        part: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
-      - run: node check/diag.js
-      - run: xvfb-run --auto-servernum --server-args="-screen 0 1600x900x24" node check/ads.js adparry 4
+      - run: node check/kinds.js 22 ${{ matrix.part }} 6
