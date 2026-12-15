@@ -1,0 +1,19 @@
+# Settings for the project page, https://adparry.github.io/adparry/, which GitHub Pages builds from this repo.
+title: AdParry
+tagline: Ad blocker for Twitch live streams
+description: >-
+  Ad blocker for Twitch live streams. Plays the live stream instead of the ad.
+  Free and open source, for Chrome, Firefox and Edge.
+plugins:
+  - jekyll-sitemap
+defaults:
+  - scope: { path: "" }
+    values:
+      image: /assets/social-preview.png # the picture in link previews
+  - scope: { path: README.md }
+    values:
+      title: AdParry # the site's own title, so the page doesn't get a second heading above the README's
+exclude: # the code in extension/ stays, because the README links to it
+  - scripts
+  - tests
+  - package.json
