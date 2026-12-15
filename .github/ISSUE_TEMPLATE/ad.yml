@@ -8,6 +8,9 @@ body:
       value: |
         Thanks! These questions let me watch the same channel the way you did. Most of them take one click.
         Everyone can read this page, so don't post your Twitch login, tokens or other private details.
+
+        With AdParry 1.2.2 or newer, click **Report an ad** in its popup first: it copies notes that answer several of
+        these questions for you.
   - type: checkboxes
     id: checks
     attributes:
@@ -17,6 +20,14 @@ body:
           required: true
         - label: I reloaded the Twitch tab after installing or updating AdParry.
           required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: AdParry's notes
+      description: >-
+        Paste them here with Ctrl+V (Cmd+V on a Mac). They show what AdParry tried during the last ad breaks, and hold no
+        addresses or logins.
+      render: text
 
   # The ad
   - type: input
@@ -25,8 +36,7 @@ body:
     validations: { required: true }
   - type: input
     id: time
-    attributes: { label: "When was it?", description: "With your time zone or city.", placeholder: "15 December, 14:20, New York time" }
-    validations: { required: true }
+    attributes: { label: "When was it?", description: "With your time zone or city. Not needed if you pasted AdParry's notes.", placeholder: "15 December, 14:20, New York time" }
   - type: dropdown
     id: moment
     attributes:
@@ -57,8 +67,7 @@ body:
   # Your setup
   - type: input
     id: version
-    attributes: { label: AdParry version, description: "It's at the bottom of AdParry's popup.", placeholder: v1.2.1 }
-    validations: { required: true }
+    attributes: { label: AdParry version, description: "It's at the bottom of AdParry's popup. Not needed if you pasted AdParry's notes.", placeholder: v1.2.1 }
   - type: dropdown
     id: install
     attributes:
@@ -68,9 +77,10 @@ body:
     id: browser
     attributes:
       label: Browser and system
-      description: The exact browser, for example Opera GX or Brave, and its version, which is under About in the browser's menu.
+      description: >-
+        The exact browser, for example Opera GX or Brave, and its version, which is under About in the browser's menu. Not
+        needed if you pasted AdParry's notes.
       placeholder: Chrome 158 on Windows 11
-    validations: { required: true }
   - type: dropdown
     id: login
     attributes: { label: "Were you logged in to Twitch?", options: ["Yes", "No"] }
