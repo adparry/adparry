@@ -474,3 +474,45 @@ test('a note that cannot be sent does not get in the way', async () => {
     assert.equal(state.blocked, 1);
   }
 });
+
+test('the notes say once when the player opens a live stream that AdParry does not know', async () => {
+  const opened = async (urls) => {
+    const notes = [];
+    const hook = createWorkerHook({ tools: createPlaylistTools(), fetch: async () => new Response('#EXTM3U'), onNote: (note) => notes.push(note), onBlocked() {} });
+    for (const url of urls) await hook.fetch(url);
+    return notes.map(({ channel, text }) => [channel, text]);
+  };
+  const odd = ['https://usher.ttvnw.net/api/v3/channel/hls/somechannel.m3u8?sig=1', 'https://usher.ttvnw.net/api/v3/channel/hls/other.m3u8?sig=1'];
+  assert.deepEqual(await opened(odd), [['', 'the player opened a stream in a way that AdParry does not know']]);
+  assert.deepEqual(await opened(['https://usher.ttvnw.net/vod/v2/123.m3u8?sig=1', `${host}/own/1080p60.m3u8`]), []);
+});
+
+test('the notes end a break whose player Twitch closed, and name the kind of player', async () => {
+  const notes = [];
+  let clock = 0;
+  let opened = 0;
+  const token = (kind) => encodeURIComponent(JSON.stringify({ player_type: kind }));
+  const fetch = async (input) => {
+    const url = String(input);
+    if (url.startsWith('https://gql.')) return Response.json({ data: { streamPlaybackAccessToken: { value: `ps4-${++opened}`, signature: 's' } } });
+    if (url.startsWith('https://usher.')) {
+      const value = new URL(url).searchParams.get('token');
+      return new Response(master(value.startsWith('ps4') ? value : JSON.parse(value).player_type));
+    }
+    const [session, file] = url.slice(host.length + 1).split('/');
+    const ads = session === 'picture-by-picture' ? [[5000, 5100]] : [];
+    return new Response(media({ session, id: file.replace('.m3u8', ''), head: 5010, joined: session.startsWith('ps4') ? 4960 : 5000, ads }));
+  };
+  const hook = createWorkerHook({ tools: createPlaylistTools(), fetch, now: () => clock, onNote: (note) => notes.push(note.text), onBlocked() {} });
+  const masterOf = (kind) => `https://usher.ttvnw.net/api/v2/channel/hls/somechannel.m3u8?sig=1&token=${token(kind)}`;
+  await hook.fetch(masterOf('site'));
+  await hook.fetch(masterOf('picture-by-picture'));
+  for (let i = 0; i < 3; i++, clock += 2000) await hook.fetch(`${host}/picture-by-picture/1080p60.m3u8`);
+  clock += 20_000;
+  await hook.fetch(`${host}/site/1080p60.m3u8`);
+  assert.deepEqual(notes.filter((text) => /opened|stopped/.test(text)), [
+    'opened the stream for the site player: 4 qualities',
+    'opened the stream for the picture-by-picture player: 4 qualities, waiting sessions ready',
+    'this player stopped asking for playlists after 4 s: second stream 4 s',
+  ]);
+});

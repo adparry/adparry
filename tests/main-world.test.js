@@ -150,3 +150,44 @@ test('anything else in that place does no harm', async () => {
     assert.ok((await page.source()).includes(', true, [])'), value);
   }
 });
+
+test('notes for the report when a worker cannot be changed, once each', async () => {
+  const toBridge = [];
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = ({ data }) => toBridge.push(data);
+  let takePort;
+  class Worker {
+    addEventListener() {}
+    postMessage() {}
+  }
+  class XMLHttpRequest {
+    open() {}
+    send() {
+      throw new Error('blocked by https://usher.example/?token=1');
+    }
+  }
+  const window = {
+    Worker, XMLHttpRequest, URL, Blob, MessageChannel,
+    console: { warn() {} },
+    setTimeout: () => 0,
+    location: { origin: 'https://www.twitch.tv', pathname: '/bobross' },
+    addEventListener: (type, listener) => (takePort = listener),
+    removeEventListener() {},
+    sessionStorage: { getItem: () => null, setItem() {} },
+    __adParryParts: { createPlaylistTools() {}, createWorkerHook() {} },
+  };
+  window.window = window;
+  vm.runInNewContext(SOURCE, window);
+  new window.Worker('blob:https://www.twitch.tv/1');
+  new window.Worker('blob:https://www.twitch.tv/2');
+  new window.Worker('blob:https://www.twitch.tv/3', { type: 'module' });
+  // As the page sees itself: inside the sandbox, `window` is not the object it was made from.
+  takePort({ source: vm.runInContext('window', window), data: { adParry: 'bridge' }, ports: [port2], stopImmediatePropagation() {} });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  port1.close();
+  port2.close();
+  assert.deepEqual(toBridge.map(({ note }) => [note.channel, note.text]), [
+    ['bobross', 'could not change the player: blocked by an address'],
+    ['bobross', 'Twitch started a worker that AdParry cannot change (a module worker)'],
+  ]);
+});

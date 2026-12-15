@@ -15,12 +15,24 @@
     } catch {}
   }
 
-  // Twitch's own buttons: "Log In" when nobody is logged in, the user menu when someone is.
+  // Twitch's top bar has a user menu either way, and a "Log In" button only when nobody is logged in.
   function loggedIn() {
-    if (document.querySelector('[data-a-target="user-menu-toggle"]')) return true;
-    if (document.querySelector('[data-a-target="login-button"]')) return false;
-    return null;
+    if (!document.querySelector('[data-a-target="user-menu-toggle"]')) return null; // the top bar is not there yet
+    return !document.querySelector('[data-a-target="login-button"]');
   }
+
+  const note = (text) => send({ note: { at: Date.now(), channel: location.pathname.split('/')[1] ?? '', text, login: loggedIn() } });
+
+  // What Twitch itself shows: its ad label on the player. When it comes and goes is noted, to set beside what AdParry did.
+  const AD_ON_SCREEN = '[data-a-target="video-ad-label"], [data-a-target="video-ad-countdown"]';
+  let adSince = 0;
+  setInterval(() => {
+    const showing = document.querySelector(AD_ON_SCREEN) !== null;
+    if (showing === (adSince > 0)) return;
+    if (showing) note('Twitch shows an ad on screen');
+    else note(`Twitch's ad left the screen after ${Math.round((Date.now() - adSince) / 1000)} s`);
+    adSince = showing ? Date.now() : 0;
+  }, 2000);
 
   port1.onmessage = ({ data }) => {
     if (data?.note) return send({ note: { ...data.note, login: loggedIn() } });
