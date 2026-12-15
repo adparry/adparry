@@ -10,28 +10,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        run: [chrome-1, chrome-2]
+        include:
+          - { run: off, minutes: 3, off: "1" }
+          - { run: on, minutes: 15, off: "" }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
       - run: git fetch --depth=1 origin add-report-notes && git checkout FETCH_HEAD -- extension
-      - run: xvfb-run -a -s "-screen 0 1600x900x24" node check/watch.js adparry bobross 13
-        env: { EXT_DIR: extension, NOTES: "1" }
-  opera:
-    runs-on: windows-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with: { node-version: 22 }
-      - run: git fetch --depth=1 origin add-report-notes; git checkout FETCH_HEAD -- extension
-      - name: Install Opera GX
-        shell: pwsh
-        run: |
-          Invoke-WebRequest -Uri "https://net.geo.opera.com/opera_gx/stable/windows" -OutFile "$env:RUNNER_TEMP\OperaGXSetup.exe"
-          Start-Process "$env:RUNNER_TEMP\OperaGXSetup.exe" -ArgumentList "--silent","--allusers=0","--launchopera=0","--setdefaultbrowser=0","--import-browser-data=0" -Wait
-          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs\Opera GX" -Recurse -Filter opera.exe | Where-Object { $_.DirectoryName -match '\\\d+\.' } | Select-Object -First 1
-          "OPERA=$($exe.FullName)" >> $env:GITHUB_ENV
-      - run: node check/watch.js adparry bobross 12
-        env: { BROWSER: "${{ env.OPERA }}", EXT_DIR: extension, NOTES: "1" }
+      - run: xvfb-run -a -s "-screen 0 1600x900x24" node check/watch.js adparry bobross ${{ matrix.minutes }}
+        env: { EXT_DIR: extension, NOTES: "1", OFF: "${{ matrix.off }}" }

@@ -72,6 +72,15 @@ function print(line) {
   try {
     console.log('browser version:', (await send('Browser.getVersion')).product);
     if (mode === 'adparry' && !flagLoad) extensionId = (await send('Extensions.loadUnpacked', { path: extDir })).id;
+    if (process.env.OFF && extensionId) {
+      // Switched off in its popup, as a viewer would: Twitch's ads play, and the notes should still see them on screen.
+      const { targetId } = await send('Target.createTarget', { url: `chrome-extension://${extensionId}/popup/popup.html` });
+      const { sessionId: inPopup } = await send('Target.attachToTarget', { targetId, flatten: true });
+      await sleep(1500);
+      await send('Runtime.evaluate', { expression: `chrome.storage.local.set({ enabled: false })`, awaitPromise: true }, inPopup);
+      await send('Target.closeTarget', { targetId });
+      console.log('switched AdParry off');
+    }
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     await send('Page.enable', {}, sessionId);
@@ -107,6 +116,12 @@ function print(line) {
       await sleep(2000);
       const read = (expression) => send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, inPopup).then((r) => r.result.value ?? r.exceptionDetails?.exception?.description);
       console.log(`POPUP NOTES:\n${await read(`document.getElementById('notes').textContent`)}\nEND OF NOTES`);
+      // A picture of the popup with its notes open, saved for the run's artifacts.
+      await send('Emulation.setDeviceMetricsOverride', { width: 460, height: 640, deviceScaleFactor: 1, mobile: false }, inPopup).catch(() => {});
+      await read(`document.getElementById('noted').open = true`);
+      await sleep(500);
+      const picture = await send('Page.captureScreenshot', { format: 'png' }, inPopup).catch(() => null);
+      if (picture) for (let i = 0; i < picture.data.length; i += 4000) console.log(`PNG ${picture.data.slice(i, i + 4000)}`);
       await send('Browser.grantPermissions', { permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] }).catch((error) => console.log('grant:', error.message));
       await send('Page.bringToFront', {}, inPopup).catch(() => {});
       await send('Runtime.evaluate', { expression: `document.getElementById('report').click()`, userGesture: true }, inPopup);
