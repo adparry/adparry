@@ -60,6 +60,8 @@ Use only one Twitch ad blocker at a time. They all change the same part of the p
   opened without your login. Your own quality comes back about 15 seconds after the ad.
 - Now and then an ad still gets through, for example when you open the same stream in a second tab within a minute. Twitch
   then counts both as the same ad break.
+- Some channels run ad breaks that Twitch puts in every copy of the stream for the first 20 to 30 seconds. AdParry has
+  nothing to switch to then, so those seconds play.
 
 ## Saw an ad?
 
