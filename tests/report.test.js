@@ -31,6 +31,11 @@ test('the report lists the notes in the reporter\'s own time', () => {
   assert.match(formatReport(NOTES, { version: '1.2.2', browser: 'Firefox 140.0, Windows', offset: -300 }), /^Times are UTC-05:00\.$/m);
 });
 
+test('the time column is only as wide as it needs to be', () => {
+  const report = formatReport([{ at: AT, channel: 'bobross', text: 'ad break at 1080p60' }], { version: '1.2.2', browser: 'Chrome' });
+  assert.equal(report.split('\n').at(-1), '22:55:16  bobross  ad break at 1080p60');
+});
+
 test('without notes, the report says why', () => {
   assert.equal(
     formatReport([], { version: '1.2.2', browser: 'Firefox 140.0, Linux' }),

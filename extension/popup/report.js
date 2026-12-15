@@ -15,15 +15,17 @@ function formatReport(notes, { version, browser, offset = 0 }) {
   const zone = new Date(Math.abs(offset) * 60_000).toISOString().slice(11, 16);
   lines.push(`Times are UTC${sign}${zone}.`);
   const local = (at) => new Date(at + offset * 60_000).toISOString();
+  const clock = ({ at, until, times }) => local(at).slice(11, 19) + (times ? `–${local(until).slice(11, 19)}` : '');
+  const timeWidth = Math.max(...notes.map((note) => clock(note).length));
   const width = Math.max(...notes.map(({ channel }) => channel.length));
   let day = '';
-  for (const { at, until, times, channel, text } of notes) {
+  for (const note of notes) {
+    const { at, times, channel, text } = note;
     if (local(at).slice(0, 10) !== day) {
       day = local(at).slice(0, 10);
       lines.push('', day);
     }
-    const time = local(at).slice(11, 19) + (times ? `–${local(until).slice(11, 19)}` : '');
-    lines.push(`${time.padEnd(17)}  ${channel.padEnd(width)}  ${text}${times ? ` (${times} times)` : ''}`.trimEnd());
+    lines.push(`${clock(note).padEnd(timeWidth)}  ${channel.padEnd(width)}  ${text}${times ? ` (${times} times)` : ''}`.trimEnd());
   }
   return lines.join('\n');
 }
