@@ -26,8 +26,11 @@ function print(line) {
   // BROWSER: another Chromium browser, such as Opera GX. LOAD_FLAG=1 loads the extension with a switch instead of the pipe.
   const browser = process.env.BROWSER || 'google-chrome';
   const flagLoad = mode === 'adparry' && process.env.LOAD_FLAG === '1';
+  // EXT_DIR: the extension folder to load, ext-diag by default. NOTES=1: open its popup at the end and try Report an ad.
+  const extDir = path.resolve(process.env.EXT_DIR || 'ext-diag');
+  let extensionId = null;
   const args = [`--user-data-dir=${profile}`, '--remote-debugging-pipe', '--enable-unsafe-extension-debugging', '--no-first-run', '--no-default-browser-check', '--mute-audio', '--autoplay-policy=no-user-gesture-required', '--window-size=1600,900'];
-  if (flagLoad) args.push(`--load-extension=${path.resolve('ext-diag')}`, '--disable-features=DisableLoadExtensionCommandLineSwitch');
+  if (flagLoad) args.push(`--load-extension=${extDir}`, '--disable-features=DisableLoadExtensionCommandLineSwitch');
   console.log(`browser: ${browser}`);
   const chrome = spawn(browser, [...args, 'about:blank'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
   const waiting = new Map();
@@ -68,7 +71,7 @@ function print(line) {
   });
   try {
     console.log('browser version:', (await send('Browser.getVersion')).product);
-    if (mode === 'adparry' && !flagLoad) await send('Extensions.loadUnpacked', { path: path.resolve('ext-diag') });
+    if (mode === 'adparry' && !flagLoad) extensionId = (await send('Extensions.loadUnpacked', { path: extDir })).id;
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     await send('Page.enable', {}, sessionId);
@@ -98,6 +101,22 @@ function print(line) {
       state = now;
     }
     console.log(`RESULT ${mode} ${channel} seconds ${JSON.stringify(totals)}`);
+    if (process.env.NOTES && extensionId) {
+      const popup = await send('Target.createTarget', { url: `chrome-extension://${extensionId}/popup/popup.html` });
+      const { sessionId: inPopup } = await send('Target.attachToTarget', { targetId: popup.targetId, flatten: true });
+      await sleep(2000);
+      const read = (expression) => send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, inPopup).then((r) => r.result.value ?? r.exceptionDetails?.exception?.description);
+      console.log(`POPUP NOTES:\n${await read(`document.getElementById('notes').textContent`)}\nEND OF NOTES`);
+      await send('Browser.grantPermissions', { permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] }).catch((error) => console.log('grant:', error.message));
+      await send('Page.bringToFront', {}, inPopup).catch(() => {});
+      await send('Runtime.evaluate', { expression: `document.getElementById('report').click()`, userGesture: true }, inPopup);
+      await sleep(3000);
+      const tabs = (await send('Target.getTargets')).targetInfos.map(({ url }) => url);
+      console.log('form tab:', tabs.find((url) => url.includes('github.com')) ?? 'none');
+      console.log('popup hint:', await read(`document.getElementById('hint').textContent`).catch((error) => `(${error.message})`));
+      const copied = await read(`navigator.clipboard.readText()`).catch((error) => `(${error.message})`);
+      console.log(`clipboard: ${String(copied).slice(0, 300)}`);
+    }
   } finally {
     await send('Browser.close').catch(() => {});
     await sleep(500);
