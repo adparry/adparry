@@ -31,11 +31,11 @@
 
 | Browser | Get it from |
 | --- | --- |
-| Chrome, Brave, Opera, Vivaldi | Chrome Web Store (coming soon) |
+| Chrome, Brave, Opera, Vivaldi | [Chrome Web Store](https://chromewebstore.google.com/detail/gggjhpejkjbcfhngoigcodooimgcmijm) |
 | Firefox 140 or newer | Firefox Add-ons (coming soon) |
 | Edge | Edge Add-ons (coming soon) |
 
-Until the stores have approved it, you can install it by hand. That takes about a minute.
+In Firefox and Edge you can install it by hand until then. That takes about a minute.
 
 Use only one Twitch ad blocker at a time. They all change the same part of the page and get in each other's way.
 
