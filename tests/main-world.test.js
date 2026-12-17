@@ -191,3 +191,36 @@ test('notes for the report when a worker cannot be changed, once each', async ()
     ['bobross', 'Twitch started a worker that AdParry cannot change (a module worker)'],
   ]);
 });
+
+test("a player's live playlist goes to the page's other workers, not back to its own", async () => {
+  const hookPorts = [];
+  class Worker {
+    addEventListener() {}
+    postMessage(message, transfer) {
+      if (message?.adParry) hookPorts.push(transfer[0]);
+    }
+  }
+  class XMLHttpRequest {
+    responseText = 'player code';
+    open() {}
+    send() {}
+  }
+  const window = {
+    Worker, XMLHttpRequest, URL, Blob, MessageChannel, console,
+    setTimeout: () => 0,
+    location: { origin: 'https://www.twitch.tv' },
+    addEventListener() {},
+    sessionStorage: { getItem: () => null, setItem() {} },
+    __adParryParts: { createPlaylistTools() {}, createWorkerHook() {} },
+  };
+  window.window = window;
+  vm.runInNewContext(SOURCE, window);
+  new window.Worker('blob:https://www.twitch.tv/1');
+  new window.Worker('blob:https://www.twitch.tv/2');
+  const got = hookPorts.map(() => []);
+  hookPorts.forEach((port, i) => (port.onmessage = ({ data }) => data.liveCopy && got[i].push(data.liveCopy.id)));
+  hookPorts[0].postMessage({ liveCopy: { id: 'a', channel: 'somechannel', text: '#EXTM3U' } });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  for (const port of hookPorts) port.close();
+  assert.deepEqual(got, [[], ['a']]);
+});
