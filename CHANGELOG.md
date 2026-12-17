@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.3 (17 December 2026)
+
+- Some ad breaks reach every copy of the stream, including the ones AdParry keeps ready. If Twitch then shows the stream in
+  a small player next to the ad, AdParry plays that one in the big player instead of the ad.
+- After such a break, AdParry goes back to the stream sooner.
+- A break no longer makes AdParry open a new copy of the stream every few seconds.
+- The notes for **Report an ad** say which player had the ad break.
+
 ## 1.2.2 (15 December 2026)
 
 - **Report an ad** in the popup copies AdParry's notes on the last ad breaks and opens the report form on GitHub, where you
