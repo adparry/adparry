@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AdParry – Ad Blocker for Twitch",
   "short_name": "AdParry",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "Plays the live stream instead of Twitch's video ads. Free, open source, and runs entirely in your browser.",
   "homepage_url": "https://github.com/adparry/adparry",
   "minimum_chrome_version": "126",
