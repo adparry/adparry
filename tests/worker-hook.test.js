@@ -516,3 +516,77 @@ test('the notes end a break whose player Twitch closed, and name the kind of pla
     'this player stopped asking for playlists after 4 s: second stream 4 s',
   ]);
 });
+
+// Reported on 17 Dec 2026: Twitch opened a picture-by-picture player of the channel, then a break began in the site player
+// that reached both waiting sessions after a few seconds and every new one. Only the picture-by-picture player was without it.
+// `sameWorker: false` puts the two players in two workers of the page, linked as main-world.js links them.
+async function twoPlayers({ sameWorker = true, ads = [[5010, 5040]], pbypAds = [], polls = 45 } = {}) {
+  const state = { head: 5000, clock: 0, opened: {}, blocked: 0, notes: [] };
+  const token = (kind) => encodeURIComponent(JSON.stringify({ player_type: kind }));
+  const fetch = async (input, init = {}) => {
+    const url = String(input);
+    if (url.startsWith('https://gql.')) {
+      const { platform, playerType } = JSON.parse(init.body).variables;
+      const name = platform === 'web' ? playerType : platform;
+      state.opened[name] = (state.opened[name] ?? 0) + 1;
+      return Response.json({ data: { streamPlaybackAccessToken: { value: `${name}-${state.opened[name]}`, signature: 's' } } });
+    }
+    if (url.startsWith('https://usher.')) {
+      const value = new URL(url).searchParams.get('token');
+      return new Response(master(value.startsWith('{') ? JSON.parse(value).player_type : value));
+    }
+    const [session, file] = url.slice(host.length + 1).split('/');
+    const sessionAds = session === 'picture-by-picture' ? pbypAds : ads; // every other session shares the break
+    return new Response(media({ session, id: file.replace('.m3u8', ''), head: state.head, joined: 4960, ads: sessionAds }));
+  };
+  const options = { tools: createPlaylistTools(), fetch, now: () => state.clock, onNote: (note) => state.notes.push(note.text), onBlocked: () => state.blocked++ };
+  const site = createWorkerHook({ ...options, onLiveCopy: (copy) => pbyp?.addLiveCopy(structuredClone(copy)) });
+  let pbyp = site;
+  if (!sameWorker) pbyp = createWorkerHook({ ...options, onLiveCopy: (copy) => site.addLiveCopy(structuredClone(copy)) });
+  const masterOf = (kind) => `https://usher.ttvnw.net/api/v2/channel/hls/somechannel.m3u8?sig=1&token=${token(kind)}`;
+  await site.fetch(masterOf('site'));
+  await pbyp.fetch(masterOf('picture-by-picture'));
+  const viewer = createViewer();
+  for (let i = 0; i < polls; i++, state.head++, state.clock += 2000) {
+    await pbyp.fetch(`${host}/picture-by-picture/360p30.m3u8`);
+    viewer.watch(await (await site.fetch(`${host}/site/1080p60.m3u8`)).text());
+  }
+  return { viewer, state, adsPlayed: viewer.played.filter(({ kind }) => kind === 'ad').length };
+}
+
+test('when every session has the ad, the stream of another player of the channel stands in', async () => {
+  for (const sameWorker of [true, false]) {
+    const { viewer, state, adsPlayed } = await twoPlayers({ sameWorker });
+    assert.equal(adsPlayed, 0, `same worker: ${sameWorker}`);
+    viewer.assertSeamless();
+    assert.equal(state.blocked, 1);
+    assert.ok(state.notes.includes('playing the second stream (picture-by-picture player)'), state.notes.join('\n'));
+    assert.ok(state.notes.includes('ad break at 1080p60 (site player)'));
+  }
+});
+
+test('another player of the channel that has the ad too is not used', async () => {
+  const { adsPlayed, state } = await twoPlayers({ pbypAds: [[5005, 5045]] });
+  assert.ok(adsPlayed > 0);
+  assert.ok(!state.notes.some((text) => text.includes('picture-by-picture player)') && text.startsWith('playing')));
+});
+
+test('a break opens one new session, not one for every try', async () => {
+  const everywhere = { ps4: MID_ROLL, ps5: MID_ROLL, embed: MID_ROLL, popout: MID_ROLL, android: MID_ROLL };
+  const { state } = await watch({ ads: MID_ROLL, backupAds: everywhere });
+  assert.equal(state.opened.ps4, 3);
+});
+
+test('a waiting session that comes out of the break before the player is used as soon as it can be', async () => {
+  const long = [[5010, 5040]];
+  const { state, adsPlayed } = await watch({ ads: long, backupAds: { 'ps4-1': [[5010, 5026]], 'ps4-2': long, ps4: long, ps5: long, embed: long, popout: long, android: long } });
+  // ps4-1 has 2 live segments again at 5027, while the player's own ad goes on to 5039.
+  assert.ok(adsPlayed > 0 && adsPlayed <= 18, `${adsPlayed} ad segments`);
+  assert.equal(state.blocked, 1);
+});
+
+test('a waiting session is saved even while it has an ad', async () => {
+  const { state } = await watch({ ads: MID_ROLL, backupAds: { 'ps4-2': [[5000, 5100]] }, polls: 30 });
+  assert.deepEqual(Object.keys(state.saved[0].sessions).sort(), ['ps4', 'ps4-spare']);
+  assert.ok(state.saved[0].sessions['ps4-spare'].some(({ url }) => url.includes('/ps4-2/')));
+});

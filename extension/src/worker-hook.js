@@ -5,7 +5,7 @@
 // Like createPlaylistTools, this is sent to the worker as source text and must not use anything outside itself.
 function createWorkerHook(options) {
   'use strict';
-  const { tools, fetch, onBlocked, setQuality = () => {}, saved = [], onSession = () => {}, onNote = () => {}, now = Date.now } = options;
+  const { tools, fetch, onBlocked, setQuality = () => {}, saved = [], onSession = () => {}, onNote = () => {}, onLiveCopy = () => {}, now = Date.now } = options;
   let enabled = options.enabled !== false;
 
   // If ads come back, Twitch has probably started putting them in these too: this list is the first thing to update.
@@ -34,6 +34,8 @@ function createWorkerHook(options) {
   const SAVED_MS = 120_000; // how long after its last reading a saved session is used again: longer than a break lasts
   const HOLD_MS = 6000; // repeat the last good playlist this long if the second session has a hiccup
   const RETURN_SEGMENTS = 6; // live segments a session needs after an ad before it can be played again
+  const RETURN_SEGMENTS_IN_AD = 2; // the same, once the ad has been on screen in this break
+  const COPY_MS = 6000; // how old another player's playlist may be to stand in for the second stream, see otherPlayer
   const MOVE_MS = 5000; // time the player gets to move to a quality that the second session has
   const SMOOTH_MS = 3000; // the first part of that time, in which it can go on playing what it has
   const MAX_PLAYERS = 8;
@@ -43,6 +45,8 @@ function createWorkerHook(options) {
   const playlists = new Map(); // playlist URL -> { player, variant }
   // The waiting sessions of each channel, so that a player that is loaded again in the middle of a break can go on with them.
   const savedSessions = new Map(saved.map((entry) => [entry.channel, entry])); // channel -> { channel, at, sessions }
+  // The newest live playlist of each player, from this worker and from the page's other workers, see otherPlayer.
+  const liveCopies = new Map(); // player id -> { id, channel, kind, codec, height, text, at }
 
   const request = (url, init) =>
     fetch(url, { credentials: 'omit', ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
@@ -63,6 +67,8 @@ function createWorkerHook(options) {
   }
   const seconds = (ms) => `${Math.round(ms / 1000)} s`;
   const listed = (entries) => entries.map(({ name, outcome }) => `${name} ${outcome}`).join(', ');
+  // A page can have two players of one channel, such as the site player and the picture-by-picture one.
+  const which = (player) => (player.kind ? ` (${player.kind} player)` : '');
   function describe(error) {
     if (error?.name === 'TimeoutError') return `no answer in ${seconds(REQUEST_TIMEOUT_MS)}`;
     return String(error?.message ?? error).replace(/\S*:\/\/\S*/g, 'an address').slice(0, 80);
@@ -104,6 +110,13 @@ function createWorkerHook(options) {
     return player.sessions.get(type);
   }
 
+  // Whether a playlist of another session ends in enough of the live stream to be played. Once the ad has been on
+  // screen in this break, a few segments will do: anything is better than the rest of the ad.
+  function isUsable(player, model, from) {
+    const needed = player.adBreak?.adShown ? RETURN_SEGMENTS_IN_AD : RETURN_SEGMENTS;
+    return model.segments.length > 0 && (from === 0 || model.segments.length - from >= needed);
+  }
+
   // Returns { type, model, from } if the session has the stream without an ad right now, else null. `tell` gets the
   // outcome in a few words, for the notes.
   async function readSession(player, type, wanted, tell = () => {}) {
@@ -119,7 +132,7 @@ function createWorkerHook(options) {
       if (!response.ok) throw new Error(`playlist answered ${response.status}`);
       const model = tools.parseMedia(await response.text(), type.name);
       const from = tools.liveTailStart(model);
-      const usable = model.segments.length > 0 && (from === 0 || model.segments.length - from >= RETURN_SEGMENTS);
+      const usable = isUsable(player, model, from);
       tell(usable ? 'no ad' : model.segments.length ? 'ad' : 'empty');
       return usable ? { type, model, from } : null;
     } catch (error) {
@@ -136,6 +149,9 @@ function createWorkerHook(options) {
   // So two sessions are read once before the player gets to read anything, and now and then after that. The second one
   // is a spare: now and then a waiting session gets an ad of its own, and one that is opened only then often has it too.
   // Measured on 14 Dec 2026, during 3 breaks on 8 computers: 0 of 192 waiting sessions had an ad, and 48 of 168 new ones.
+  // But some breaks reach every session of the channel, however long it was read before: in a report from 17 Dec 2026
+  // both waiting sessions got the ad 6 and 14 seconds after the player, and every new one had it, for about 25 seconds.
+  // Only Twitch's own picture-by-picture player of the channel was without it then, see otherPlayer.
   function waitingTypes(player) {
     const first = player.goodType ?? SESSION_TYPES[0];
     return [first, SESSION_TYPES.find((type) => type !== first)];
@@ -149,11 +165,13 @@ function createWorkerHook(options) {
     const read = async (entry) => {
       const variants = await session(player, entry.type);
       // Any quality will do: the ad belongs to the session.
-      const found = variants && (await readSession(player, entry.type, variants[0], (outcome) => (entry.outcome = outcome)));
-      if (found) sessions[entry.name] = await session(player, entry.type);
+      if (variants) await readSession(player, entry.type, variants[0], (outcome) => (entry.outcome = outcome));
+      // One with an ad is kept as well: it was read before the break, so it comes out of it sooner than a new one.
+      const opened = player.sessions.has(entry.type) && (await session(player, entry.type));
+      if (opened) sessions[entry.name] = opened;
     };
     await Promise.all(waiting.map(read));
-    noteChange(player, 'waiting', `waiting sessions: ${listed(waiting)}`);
+    noteChange(player, 'waiting', `waiting sessions${which(player)}: ${listed(waiting)}`);
     if (!Object.keys(sessions).length) return;
     const current = { channel: player.channel, at: now(), sessions };
     savedSessions.set(player.channel, current);
@@ -183,10 +201,12 @@ function createWorkerHook(options) {
         answers.push(...asking);
         return asking;
       };
-      // A new session of the first type, in place of the one that has an ad. Unlike the others, PS4 does not start with one.
+      // A new session of the first type, next to the one that has an ad. Unlike the others, PS4 does not start with one.
+      // One per break: a session opened during a break keeps the ad to the end of it, so a second new one is no better,
+      // and the old one is kept, because it is the one that comes out of the break first.
       const renew = () => {
-        player.sessions.delete(waiting[0]);
-        ask([waiting[0]], `new ${waiting[0].name}`);
+        player.renewed ??= { ...waiting[0], name: `new ${waiting[0].name}`, replaces: waiting[0] };
+        ask([player.renewed]);
       };
       // The next step is taken when there is no answer without an ad, or none at all for a while.
       for (const step of [() => ask([waiting[0]]), () => ask([waiting[1]]), renew, () => ask(others)]) {
@@ -197,10 +217,46 @@ function createWorkerHook(options) {
       return (await firstOf(answers)) ?? ask([LAST_RESORT])[0];
     };
     const found = await atMost(SEARCH_TIMEOUT_MS, search());
+    if (found && found.type === player.renewed) {
+      // The new session takes the place of the old one, which has an ad.
+      const { replaces } = player.renewed;
+      player.sessions.set(replaces, player.sessions.get(player.renewed));
+      player.sessions.delete(player.renewed);
+      player.renewed = null;
+      found.type = replaces;
+    }
     noteChange(player, 'search', `asked ${listed(asked)}: ${found ? `using ${found.type.name}` : 'none without an ad'}`);
     if (found) player.goodType = found.type;
     else player.searchAgainAt = now() + RETRY_MS;
     return found;
+  }
+
+  // Twitch can open a second player of the channel during a break, such as the picture-by-picture one next to the ad,
+  // and its own playlist can be without the ad when every other session has it. This player can then play what that one
+  // was given last. It is the viewer's own stream, so it costs no request; it can be in another worker of the page.
+  function shareLive(player, variant, text) {
+    const copy = { id: player.id, channel: player.channel, kind: player.kind, codec: variant.codec, height: variant.height, text, at: now() };
+    liveCopies.set(player.id, copy);
+    try {
+      onLiveCopy(copy);
+    } catch {}
+  }
+
+  // Returns { type, model, from } from the newest live playlist of another player of this channel, else null.
+  function otherPlayer(player, wanted) {
+    let best = null;
+    for (const [id, copy] of liveCopies) {
+      if (now() - copy.at > COPY_MS) liveCopies.delete(id);
+      else if (id !== player.id && copy.channel === player.channel && copy.codec === wanted.codec) {
+        const distance = (one) => Math.abs(one.height - wanted.height);
+        if (!best || distance(copy) < distance(best)) best = copy;
+      }
+    }
+    if (!best) return null;
+    const model = tools.parseMedia(best.text, `player-${best.id}`);
+    const from = tools.liveTailStart(model);
+    if (!isUsable(player, model, from)) return null;
+    return { type: { name: best.kind ? `${best.kind} player` : 'another player' }, model, from };
   }
 
   function createPlayer(url, login) {
@@ -208,6 +264,7 @@ function createWorkerHook(options) {
     const { at, sessions = {} } = savedSessions.get(channel) ?? {};
     const waiting = now() - at < SAVED_MS ? SESSION_TYPES.filter((type) => sessions[type.name]) : [];
     return {
+      id: crypto.randomUUID(),
       channel,
       kind: playerKind(url),
       fromBefore: waiting.length > 0,
@@ -215,6 +272,7 @@ function createWorkerHook(options) {
       variants: [],
       sessions: new Map(waiting.map((type) => [type, Promise.resolve(sessions[type.name])])), // type -> promise of its variants
       goodType: null,
+      renewed: null, // the new session opened in this break, see findAdFree
       searchAgainAt: 0,
       lastKeptAt: -Infinity,
       serve: tools.createTrack(),
@@ -321,6 +379,8 @@ function createWorkerHook(options) {
     const ended = how === 'live' ? "back on the player's own stream" : 'this player stopped asking for playlists';
     note(player, `${ended} after ${seconds((how === 'live' ? now() : since) - at)}: ${parts.join(', ') || 'nothing played'}`);
     player.adBreak = null;
+    if (player.renewed) player.sessions.delete(player.renewed);
+    player.renewed = null;
   }
 
   async function onPlaylist({ player, variant }, text, signal) {
@@ -346,8 +406,9 @@ function createWorkerHook(options) {
     if (inAd && enabled && !player.adBreak) {
       player.adBreak = { at: now(), times: {}, what: null, since: now() };
       player.noted = { waiting: player.noted.waiting };
-      note(player, `ad break at ${variant.id || `${variant.height}p`}`);
+      note(player, `ad break at ${variant.id || `${variant.height}p`}${which(player)}`);
     }
+    if (inAd) liveCopies.delete(player.id);
 
     if (enabled && (inAd || adAnnounced)) {
       const { target, canStay } = (await qualityForAd(player, variant)) ?? {};
@@ -368,8 +429,9 @@ function createWorkerHook(options) {
       if (!enabled || (isOver && !adAnnounced)) endDetour(player);
     }
 
-    if (inAd && enabled) {
-      const backup = await findAdFree(player, variant);
+    // An ad on screen that has come to its end in the player's own playlist as well is left to finish there.
+    if (inAd && enabled && !(player.showing === 'ad' && liveCount > 0)) {
+      const backup = (await findAdFree(player, variant)) ?? otherPlayer(player, variant);
       if (signal?.aborted) {
         noteChange(player, 'gave', 'the player stopped waiting for a playlist');
         return text; // the player gave up on this request: nobody will see the answer
@@ -393,10 +455,14 @@ function createWorkerHook(options) {
       if (player.showing !== 'live') player.searchAgainAt = 0;
       player.showing = 'live';
       if (player.adBreak) endBreak(player, 'live');
-      if (enabled) keepReading(player); // never throws, and the player does not wait for it
+      if (enabled) {
+        keepReading(player); // never throws, and the player does not wait for it
+        shareLive(player, variant, text);
+      }
       return serve(own, tailStart);
     }
     player.showing = 'ad'; // once an ad is on screen it plays out, unless an ad-free session turns up
+    if (player.adBreak) player.adBreak.adShown = true;
     return gave(player, 'ad', 'playing the ad: no stream without it', serve(own));
   }
 
@@ -445,6 +511,10 @@ function createWorkerHook(options) {
     fetch: hookedFetch,
     setEnabled(value) {
       enabled = value;
+    },
+    // The newest live playlist of a player in another worker of the page, see shareLive.
+    addLiveCopy(copy) {
+      if (copy && typeof copy.id === 'string' && typeof copy.text === 'string') liveCopies.set(copy.id, copy);
     },
   };
 }

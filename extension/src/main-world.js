@@ -126,6 +126,7 @@
       onSession: (session) => port?.postMessage({ session }),
       onBlocked: () => port?.postMessage({ blocked: true }),
       onNote: (note) => port?.postMessage({ note }),
+      onLiveCopy: (liveCopy) => port?.postMessage({ liveCopy }),
       setQuality: (quality) => port?.postMessage({ quality }),
     });
     self.fetch = hook.fetch;
@@ -134,7 +135,10 @@
       event.stopImmediatePropagation(); // Twitch's code must not see this message
       self.removeEventListener('message', takePort);
       port = event.ports[0];
-      port.onmessage = ({ data }) => hook.setEnabled(data.enabled);
+      port.onmessage = ({ data }) => {
+        if (data.liveCopy) hook.addLiveCopy(data.liveCopy);
+        else hook.setEnabled(data.enabled);
+      };
     });
   }
 
@@ -185,6 +189,8 @@
         if (data.note) bridge?.postMessage({ note: data.note });
         if (data.quality) remote.set(data.quality);
         if (data.session) saveSession(data.session);
+        // A player in another worker may need it during a break, see otherPlayer in worker-hook.js.
+        if (data.liveCopy) for (const other of workerPorts) if (other !== port1) other.postMessage({ liveCopy: data.liveCopy });
       };
       workerPorts.add(port1);
       sendToWorker.call(this, { adParry: 'worker' }, [port2]);
