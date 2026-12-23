@@ -6,7 +6,10 @@
   "private": true,
   "scripts": {
     "test": "node --test tests/*.test.js",
-    "build": "node scripts/build.js"
+    "build": "node scripts/build.js",
+    "eval": "node eval/run.js",
+    "eval:live": "node eval/run.js live",
+    "eval:browser": "node eval/browser.js"
   },
   "engines": { "node": ">=22" }
 }

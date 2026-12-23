@@ -1,6 +1,6 @@
 # Privacy policy
 
-_Last changed: 15 December 2026_
+_Last changed: 23 December 2026_
 
 **AdParry does not collect or share any personal data.** It has no server, no analytics and no advertising, and
 nobody receives anything about you through it, including its makers.
@@ -30,9 +30,9 @@ AdParry only runs on `www.twitch.tv` and only contacts Twitch (`gql.twitch.tv`, 
 servers under `ttvnw.net`).
 
 While you watch a live stream, it asks Twitch for extra copies of that same stream, to have something to play during an ad:
-two to begin with, and a few more if those have an ad too. The requests hold the name of the channel you are already watching.
-They are sent without your login and your cookies. As with
-anything your browser loads, Twitch sees your IP address.
+two to begin with, and a few more if those have an ad too. The requests hold the name of the channel you are watching,
+or have just clicked on. They are sent without your login and your cookies. As with anything your browser loads, Twitch sees
+your IP address.
 
 AdParry never sends its notes anywhere. **Report an ad** in the popup copies them to your clipboard and opens the report
 form on GitHub. You decide what to paste there and whether to post it, and a posted report can be read by everyone.

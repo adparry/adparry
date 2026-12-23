@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Grene98 and AdParry contributors
 const test = require('node:test');
+const { describe } = test;
 const assert = require('node:assert/strict');
 const { createPlaylistTools } = require('../extension/src/playlist.js');
 const { createWorkerHook } = require('../extension/src/worker-hook.js');
@@ -150,18 +151,6 @@ test('a pre-roll is replaced when the second session gets an ad halfway through'
   assert.equal(state.blocked, 1);
 });
 
-test('a pre-roll is replaced when the second session does not answer', { timeout: 20_000 }, async () => {
-  const opening = (url) => url.startsWith('https://usher.') && url.includes('token=ps4-1');
-  const reading = (url) => url.includes('/ps4-1/');
-  const at1440p = { ownVariants: WITH_1440P, page: { wish: '1440p60' }, fmp4: true };
-  for (const extra of [{ slow: opening }, { slow: reading }, { slow: opening, ...at1440p }]) {
-    const { viewer, state, adsPlayed } = await watch({ ads: PRE_ROLL, joinsBreak: true, polls: 30, ...extra });
-    assert.equal(adsPlayed, 0);
-    viewer.assertSeamless();
-    assert.equal(state.blocked, 1);
-  }
-});
-
 // Recorded on 14 Dec 2026: an ad break that begins in the first seconds of a stream can reach every session already opened.
 test('a mid-roll that both waiting sessions get is replaced by a new session', async () => {
   const { viewer, state, adsPlayed } = await watch({ ads: MID_ROLL, backupAds: { 'ps4-1': MID_ROLL, 'ps4-2': MID_ROLL } });
@@ -192,12 +181,6 @@ test('a session from minutes ago is not used again', async () => {
   before.clock += 10 * 60_000;
   const { state } = await watch({ before, polls: 5 });
   assert.equal(state.requests.filter(({ url }) => url.startsWith('https://gql.')).length, 2);
-});
-
-test('a second session that does not answer holds up the start of the stream for two seconds at most', async () => {
-  const { viewer, startedAfter } = await watch({ slow: (url) => url.startsWith('https://gql.'), polls: 5 });
-  assert.ok(startedAfter < 2200, `${startedAfter} ms`);
-  assert.equal(viewer.played.length > 0, true);
 });
 
 test('the stream starts without delay when ads are not blocked', async () => {
@@ -346,14 +329,6 @@ test('a player at a quality both sessions have is only given a ceiling', async (
   viewer.assertSeamless();
   assert.deepEqual(state.hows, ['limit', undefined]);
   assert.ok(viewer.played.every(({ quality }) => quality === '720p60'));
-});
-
-test('at 1440p, the ad plays if the player does not change its quality', { timeout: 20_000 }, async () => {
-  for (const ads of [PRE_ROLL, MID_ROLL]) {
-    const { viewer, adsPlayed } = await watch({ ads, ownVariants: WITH_1440P, page: { wish: '1440p60', ignores: true } });
-    assert.ok(adsPlayed > 8, `${adsPlayed} ad segments`);
-    assert.equal(viewer.played.at(-1).n, 5061);
-  }
 });
 
 test('the quality is left alone when the second session has it too', async () => {
@@ -589,4 +564,127 @@ test('a waiting session is saved even while it has an ad', async () => {
   const { state } = await watch({ ads: MID_ROLL, backupAds: { 'ps4-2': [[5000, 5100]] }, polls: 30 });
   assert.deepEqual(Object.keys(state.saved[0].sessions).sort(), ['ps4', 'ps4-spare']);
   assert.ok(state.saved[0].sessions['ps4-spare'].some(({ url }) => url.includes('/ps4-2/')));
+});
+
+// Goes from one channel to another, as Twitch's site does. `asked` are the addresses AdParry asked for, in order. Twitch
+// answers nothing while `state.closed`. A session that is read after the player's own gets the player's pre-roll too.
+async function twoChannels({ down = () => false } = {}) {
+  const state = { head: 5000, clock: 0, asked: [], opened: 0, ownRead: false, early: new Set(), closed: null };
+  const fetch = async (input, init = {}) => {
+    const url = String(input);
+    const byPlayer = init.credentials !== 'omit';
+    if (!byPlayer) state.asked.push(url.startsWith('https://gql.') ? `token for ${JSON.parse(init.body).variables.login}` : url);
+    await state.closed;
+    if (down(url, state)) return new Response('no', { status: 403 });
+    if (url.startsWith('https://gql.')) return Response.json({ data: { streamPlaybackAccessToken: { value: `s${++state.opened}`, signature: 'x' } } });
+    if (url.startsWith('https://usher.')) return new Response(master(byPlayer ? 'own' : new URL(url).searchParams.get('token')));
+    const [session, file] = url.slice(host.length + 1).split('/');
+    if (session === 'own') state.ownRead = true;
+    else if (!state.ownRead) state.early.add(session);
+    const clean = session !== 'own' && state.early.has(session);
+    return new Response(media({ session, id: file.replace('.m3u8', ''), head: state.head, joined: 5000, ads: clean ? [] : PRE_ROLL }));
+  };
+  const hook = createWorkerHook({ tools: createPlaylistTools(), fetch, now: () => state.clock, onBlocked() {} });
+  const masterOf = (channel) => `https://usher.ttvnw.net/api/v2/channel/hls/${channel}.m3u8?acmb=${channel}&sig=mine&token=mine&supported_codecs=h264`;
+  await hook.fetch(masterOf('first'));
+  state.asked.length = 0;
+  return { hook, state, masterOf };
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+test('going to another channel opens its waiting sessions before the player asks for the stream', async () => {
+  const { hook, state, masterOf } = await twoChannels();
+  hook.expect('Second');
+  await settle();
+  assert.deepEqual(state.asked.slice(0, 2), ['token for second', 'token for second']);
+  const opened = state.asked.filter((url) => url.startsWith('https://usher.')).map((url) => new URL(url));
+  assert.equal(opened.length, 2);
+  for (const { pathname, searchParams } of opened) {
+    assert.equal(pathname, '/api/v2/channel/hls/second.m3u8');
+    assert.equal(searchParams.get('supported_codecs'), 'h264');
+    assert.notEqual(searchParams.get('token'), 'mine');
+    assert.equal(searchParams.has('acmb'), false, 'it names the page of the first channel');
+  }
+  assert.equal(state.early.size, 4, 'both are read as well');
+
+  state.asked.length = 0;
+  await hook.fetch(masterOf('second'));
+  assert.deepEqual(state.asked, [], 'nothing is left to do');
+  const viewer = createViewer();
+  for (let i = 0; i < 30; i++, state.head++, state.clock += 2000) viewer.watch(await (await hook.fetch(`${host}/own/1080p60.m3u8`)).text());
+  viewer.assertSeamless();
+});
+
+test('a player that asks while its waiting sessions are still opening waits for those, and opens no others', async () => {
+  const { hook, state, masterOf } = await twoChannels();
+  let open;
+  state.closed = new Promise((resolve) => (open = resolve));
+  hook.expect('second');
+  let given = false;
+  const reply = hook.fetch(masterOf('second')).then(() => (given = true));
+  await settle();
+  assert.equal(given, false);
+  open();
+  await reply;
+  assert.equal(state.early.size, 4);
+  assert.equal(state.asked.filter((what) => what === 'token for second').length, 2);
+});
+
+test('waiting sessions that did not open in advance are opened with the address of the player', async () => {
+  const { hook, state, masterOf } = await twoChannels({ down: (url) => url.includes('/second.') && !url.includes('acmb=') });
+  hook.expect('second');
+  await settle();
+  assert.equal(state.early.size, 2, 'only those of the first channel');
+  await hook.fetch(masterOf('second'));
+  assert.equal(state.early.size, 4);
+});
+
+test('nothing is opened in advance without need', async () => {
+  const { hook, state, masterOf } = await twoChannels();
+  state.clock += 10 * 60_000;
+  hook.expect('first'); // is still the channel of the player, which was paused
+  await settle();
+  assert.deepEqual(state.asked, []);
+  await hook.fetch(masterOf('first'));
+  await hook.fetch(masterOf('second'));
+  state.asked.length = 0;
+  hook.expect('first'); // was playing a moment ago: its sessions are still good
+  hook.setEnabled(false);
+  hook.expect('third');
+  await settle();
+  assert.deepEqual(state.asked, []);
+  hook.setEnabled(true);
+  hook.expect('third');
+  hook.expect('third');
+  await settle();
+  assert.equal(state.asked.filter((what) => what === 'token for third').length, 2);
+});
+
+// These wait for as long as a viewer would, so they do it at the same time.
+describe('when Twitch does not answer or the player does not move', { concurrency: true }, () => {
+  test('a pre-roll is replaced when the second session does not answer', { timeout: 20_000 }, async () => {
+    const opening = (url) => url.startsWith('https://usher.') && url.includes('token=ps4-1');
+    const reading = (url) => url.includes('/ps4-1/');
+    const at1440p = { ownVariants: WITH_1440P, page: { wish: '1440p60' }, fmp4: true };
+    for (const extra of [{ slow: opening }, { slow: reading }, { slow: opening, ...at1440p }]) {
+      const { viewer, state, adsPlayed } = await watch({ ads: PRE_ROLL, joinsBreak: true, polls: 30, ...extra });
+      assert.equal(adsPlayed, 0);
+      viewer.assertSeamless();
+      assert.equal(state.blocked, 1);
+    }
+  });
+
+  test('a second session that does not answer holds up the start of the stream for two seconds at most', async () => {
+    const { viewer, startedAfter } = await watch({ slow: (url) => url.startsWith('https://gql.'), polls: 5 });
+    assert.ok(startedAfter < 2200, `${startedAfter} ms`);
+    assert.equal(viewer.played.length > 0, true);
+  });
+
+  test('at 1440p, the ad plays if the player does not change its quality', { timeout: 20_000 }, async () => {
+    for (const ads of [PRE_ROLL, MID_ROLL]) {
+      const { viewer, adsPlayed } = await watch({ ads, ownVariants: WITH_1440P, page: { wish: '1440p60', ignores: true } });
+      assert.ok(adsPlayed > 8, `${adsPlayed} ad segments`);
+      assert.equal(viewer.played.at(-1).n, 5061);
+    }
+  });
 });

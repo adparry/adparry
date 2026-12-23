@@ -224,3 +224,40 @@ test("a player's live playlist goes to the page's other workers, not back to its
   for (const port of hookPorts) port.close();
   assert.deepEqual(got, [[], ['a']]);
 });
+
+test('the players hear which channel the page goes to, and of no other page', async () => {
+  let hookPort;
+  let changed;
+  class Worker {
+    addEventListener() {}
+    postMessage(message, transfer) {
+      if (message?.adParry) hookPort = transfer[0];
+    }
+  }
+  class XMLHttpRequest {
+    responseText = 'player code';
+    open() {}
+    send() {}
+  }
+  const location = { origin: 'https://www.twitch.tv', pathname: '/' };
+  const window = {
+    Worker, XMLHttpRequest, URL, Blob, MessageChannel, console, location,
+    setTimeout: () => 0,
+    addEventListener() {},
+    navigation: { addEventListener: (type, listener) => (changed = type === 'currententrychange' && listener) },
+    sessionStorage: { getItem: () => null, setItem() {} },
+    __adParryParts: { createPlaylistTools() {}, createWorkerHook() {} },
+  };
+  window.window = window;
+  vm.runInNewContext(SOURCE, window);
+  new window.Worker('blob:https://www.twitch.tv/1');
+  const got = [];
+  hookPort.onmessage = ({ data }) => data.expect && got.push(data.expect);
+  for (const pathname of ['/bobross', '/directory', '/directory/all', '/videos/123', '/bobross/about', '/', '/Other_1/']) {
+    location.pathname = pathname;
+    changed();
+  }
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  hookPort.close();
+  assert.deepEqual(got, ['bobross', 'Other_1']);
+});

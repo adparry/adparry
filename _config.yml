@@ -17,6 +17,9 @@ defaults:
     values:
       sitemap: false # the popup is not a page to search for
 exclude: # the code in extension/ stays, because the README links to it
+  - AGENTS.md
+  - CLAUDE.md
+  - eval
   - scripts
   - tests
   - package.json
