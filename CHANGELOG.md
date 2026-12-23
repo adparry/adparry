@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.4 (23 December 2026)
+
+- Going from one channel to another is faster: AdParry gets its copies of the stream ready at your click, instead of when the
+  player asks for the stream. In our tests on real channels the wait went from about 0.4 to 0.15 seconds, with no more ads
+  than before.
+
 ## 1.2.3 (17 December 2026)
 
 - Some ad breaks reach every copy of the stream, including the ones AdParry keeps ready. If Twitch then shows the stream in
