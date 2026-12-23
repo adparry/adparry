@@ -26,5 +26,9 @@ Before your first pull request is merged, you need to accept the [contributor li
 stays yours**, and you allow AdParry to use it under the GPL and also under other licenses, including commercial ones. In
 return, every accepted contribution also stays available under the GPL.
 
+The agreement is between you and the owner of the GitHub account [Grene98](https://github.com/Grene98). So the owner does not
+accept it for their own work, and leaves that line out of their pull requests. Everyone else does need to accept it, also when
+the owner sends in their work for them.
+
 Why: users never pay for AdParry. If a company wants to build it into a closed product, it can buy a license, and that can only
 work if every part of the code may be licensed that way.
