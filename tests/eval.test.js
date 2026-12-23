@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Grene98 and AdParry contributors
+// The eval decides what may be released, so it has to notice a version that is worse.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { addRun } = require('../eval/runs.js');
+const { judge } = require('../eval/verdict.js');
+const { simulate } = require('../eval/simulated.js');
+const { createViewer, readPlaylist } = require('../eval/live.js');
+const { media } = require('./fake-twitch.js');
+
+const ROOT = path.join(__dirname, '..');
+const visits = (count, shown, extra = {}) =>
+  Array.from({ length: count }, (_, i) => ({ channel: `channel${i}`, byClick: i % 2 === 0, adOffered: 30, adPlayed: i < shown ? 10 : 0, skipped: 0, stalled: 0, start: 100, requests: 6, ready: 2, broken: null, ...extra }));
+
+test('more ads, holes, a frozen player and a slower start are each worse, and too few ads say nothing', () => {
+  assert.equal(judge(visits(80, 4), visits(80, 4)).result, 'ok');
+  assert.equal(judge(visits(80, 4), visits(80, 20)).result, 'worse');
+  assert.equal(judge(visits(80, 4), visits(80, 4, { skipped: 6 })).result, 'worse');
+  assert.equal(judge(visits(80, 4), visits(80, 4, { stalled: 3 })).result, 'worse');
+  assert.equal(judge(visits(80, 4), visits(80, 4, { broken: 'sequence went back' })).result, 'worse');
+  assert.equal(judge(visits(80, 4), visits(80, 4, { start: 400 })).result, 'worse');
+  assert.equal(judge(visits(80, 4), visits(80, 4, { ready: 0 })).result, 'worse');
+  assert.equal(judge(visits(8, 0), visits(8, 0)).result, 'unsure');
+  assert.equal(judge(visits(80, 0, { adOffered: 0 }), visits(80, 0, { adOffered: 0 })).result, 'unsure', 'no ads at all');
+});
+
+test('live, ads in the middle of a stream count too, and so does a check that ads are seen at all', () => {
+  const [seen, unseen] = [visits(5, 5), visits(5, 0)];
+  const middle = (shown) => [...visits(80, 4), ...visits(40, shown, { middle: true })];
+  assert.equal(judge(middle(10), middle(10), { isLive: true, control: seen }).result, 'ok');
+  assert.equal(judge(middle(10), middle(10), { isLive: true, control: unseen }).result, 'unsure');
+  assert.equal(judge(middle(2), middle(20), { isLive: true, control: seen }).result, 'worse');
+  assert.equal(judge(visits(80, 4), visits(80, 4), { isLive: true, control: seen }).result, 'unsure', 'none in the middle');
+});
+
+// The files of this folder with one thing changed, as another version.
+async function compare(t, before, after, count = 80) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'adparry-eval-'));
+  t.after(() => fs.rmSync(folder, { recursive: true }));
+  fs.cpSync(path.join(ROOT, 'extension/src'), path.join(folder, 'extension/src'), { recursive: true });
+  const file = path.join(folder, 'extension/src/worker-hook.js');
+  const source = fs.readFileSync(file, 'utf8');
+  assert.ok(source.includes(before), 'the line that this test breaks is gone');
+  fs.writeFileSync(file, source.replace(before, after));
+  const [old, now] = [[], []];
+  for (let number = 1; number <= count; number++) {
+    old.push(await simulate(ROOT, number));
+    now.push(await simulate(folder, number));
+  }
+  return judge(old, now, { inPairs: true });
+}
+
+test('the simulation notices that the waiting sessions are read too late', async (t) => {
+  assert.equal((await compare(t, 'await firstRead;', '')).result, 'worse');
+});
+
+test('the simulation notices that the player is given an ad with the live stream behind it', async (t) => {
+  assert.equal((await compare(t, 'const RETURN_SEGMENTS = 6;', 'const RETURN_SEGMENTS = 0;')).result, 'worse');
+});
+
+test('the simulation notices a slower start, and says the same twice', async (t) => {
+  const slower = await compare(t, 'const response = await fetch(input, init);', 'if (channel) await atMost(500, new Promise(() => {}));\n    const response = await fetch(input, init);');
+  assert.equal(slower.result, 'worse');
+  assert.ok(slower.reasons.every((reason) => reason.startsWith('the stream starts')), slower.reasons.join('\n'));
+  assert.deepEqual(await simulate(ROOT, 7), await simulate(ROOT, 7));
+});
+
+test('the player of the live eval counts ads, holes and pauses', () => {
+  const playlist = (options) => readPlaylist(media({ joined: 4900, prefetch: false, ...options }));
+  const viewer = createViewer();
+  for (let i = 0; i < 20; i++) viewer.watch(playlist({ head: 5000 + i, ads: [[5005, 5010]] }), i * 2);
+  assert.deepEqual(viewer.result, { adPlayed: 10, skipped: 0, stalled: 0, broken: null, hole: null });
+  viewer.watch(playlist({ head: 5019, ads: [[5005, 5010]] }), 60);
+  assert.equal(viewer.result.stalled, 16, 'nothing new for 22 seconds, with 6 in hand');
+  viewer.watch(readPlaylist(media({ joined: 4900, head: 4990 })), 61);
+  assert.match(viewer.result.broken, /went back/);
+});
+
+test("the player of the live eval goes by the broadcast's own numbers, not by the times", () => {
+  const segments = (first, shift = 0) => Array.from({ length: 6 }, (_, i) => ({ number: first + i, n: 700 + first + i, at: (first + i) * 2 + shift, duration: 2, live: true }));
+  const viewer = createViewer();
+  viewer.watch(segments(0), 0);
+  viewer.watch(segments(2, -1.765), 4); // recorded: another session's clock
+  assert.deepEqual(viewer.result, { adPlayed: 0, skipped: 0, stalled: 0, broken: null, hole: null });
+  viewer.watch(segments(4).map((one) => ({ ...one, n: one.n + (one.number > 7 ? 3 : 0) })), 8);
+  assert.equal(viewer.result.skipped, 6);
+  viewer.watch(segments(5).map((one) => ({ ...one, n: one.n + 50 })), 10);
+  assert.match(viewer.result.broken, /used twice/);
+});
+
+test('the player of the live eval counts no ad twice, and goes by the time when a broadcast starts again', () => {
+  const at = (number) => ({ number, n: number < 4 ? null : 9000 + number, at: number * 2, duration: 2, live: number >= 4 });
+  const viewer = createViewer();
+  viewer.watch([0, 1, 2, 3].map(at), 0);
+  assert.equal(viewer.result.adPlayed, 8);
+  viewer.startCounting();
+  viewer.watch([2, 3, 4, 5].map(at), 4); // two ads are still listed
+  assert.equal(viewer.result.adPlayed, 0);
+  viewer.watch([4, 5, 6, 7].map(at).map((one) => (one.number > 5 ? { ...one, n: one.number - 6 } : one)), 8);
+  assert.deepEqual(viewer.result, { adPlayed: 0, skipped: 0, stalled: 0, broken: null, hole: null });
+});
+
+test('live runs of the same code are judged together, and channel by channel within each run', (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'adparry-runs-'));
+  t.after(() => fs.rmSync(folder, { recursive: true }));
+  const visit = (channel, adPlayed) => ({ channel, middle: true, byClick: true, adOffered: 30, adPlayed, skipped: 0, stalled: 0, ready: 2, start: 100, requests: 9, broken: null });
+  const channels = Array.from({ length: 12 }, (_, i) => `channel${i}`);
+  // On the first day every version shows the ads, on the second none does.
+  const day = (at, seconds, key = 'same') => ({ key, at, visits: { old: [...visits(80, 4), ...channels.map((c) => visit(c, seconds))], new: [...visits(80, 4), ...channels.map((c) => visit(c, seconds))], failed: [], control: [visit('x', 30)] } });
+  const judged = (all) => judge(all.old, all.new, { isLive: true, control: all.control });
+  addRun(folder, day('2026-12-21T10:00:00Z', 30, 'other'));
+  const first = addRun(folder, day('2026-12-22T10:00:00Z', 30));
+  assert.equal(first.runs, 1);
+  assert.deepEqual(judged(first).reasons.map((reason) => /middle of a stream/.test(reason)), [true]); // only too few of those
+  const both = addRun(folder, day('2026-12-23T10:00:00Z', 0));
+  assert.equal(both.runs, 2);
+  assert.equal(judged(both).result, 'ok');
+  // A bad run cannot be undone by a good one of the same code.
+  const bad = day('2026-12-24T10:00:00Z', 0);
+  bad.visits.new = [...visits(80, 4), ...channels.map((c) => visit(c, 30))];
+  assert.equal(judged(addRun(folder, bad)).result, 'worse');
+});

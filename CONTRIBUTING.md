@@ -11,6 +11,8 @@ Thanks for helping! The most useful thing most people can do is to
 3. Add a test that fails without your change. `tests/fake-twitch.js` imitates Twitch's playlists, and `tests/viewer.js` is a
    stand-in player that fails on anything that would freeze the real one.
 4. Run `npm test` and try it on a real stream.
+5. Run `npm run eval`. It compares your change with the last release and says whether more ads get through. Before a release,
+   `npm run eval:live` does the same with real ads, see [AGENTS.md](AGENTS.md).
 
 Keep it small: no dependencies, no new permissions, no servers, no tracking. `createPlaylistTools` and `createWorkerHook` are
 sent to Twitch's player as source text, so they can't use anything from outside themselves.
