@@ -285,6 +285,39 @@ function createWorkerHook(options) {
     };
   }
 
+  // The page goes to another channel. Its player asks for the stream about 0.3 seconds after the click, and would then wait
+  // for the waiting sessions: 0.4 seconds, measured on 23 Dec 2026. Opened at the click, they are nearly ready by then.
+  // They need the options in the address of a stream, which are the same for every channel, so the last one will do.
+  let expected = null; // { player, ready }
+  function expect(login) {
+    const channel = login.toLowerCase();
+    const last = players.at(-1);
+    if (!enabled || !last || last.channel === channel || expected?.player.channel === channel) return;
+    if (now() - savedSessions.get(channel)?.at < SAVED_MS) return; // createPlayer goes on with those
+    const url = new URL(last.masterUrl);
+    url.pathname = url.pathname.replace(/[^/]+(?=\.m3u8$)/, channel);
+    url.searchParams.delete('acmb'); // names the page of the last channel
+    const player = Object.assign(createPlayer(url.href, channel), { kind: null });
+    expected = { player, ready: keepReading(player) };
+  }
+
+  // Returns the player for a master playlist, and a promise for when its waiting sessions have been read.
+  function startPlayer(url, login) {
+    const player = createPlayer(url, login);
+    if (!enabled) return { player };
+    if (expected?.player.channel !== player.channel) return { player, ready: keepReading(player) };
+    const { player: early, ready } = expected;
+    expected = null;
+    if (now() - early.lastKeptAt >= KEEP_READING_MS) return { player, ready: keepReading(player) };
+    Object.assign(early, { masterUrl: url, kind: player.kind });
+    const retry = () => {
+      if (waitingTypes(early).every((type) => early.sessions.has(type))) return;
+      early.lastKeptAt = -Infinity; // one did not open: try again with the player's own address
+      return keepReading(early);
+    };
+    return { player: early, ready: ready.then(retry) };
+  }
+
   // The kind of player, such as "site", or "picture-by-picture" for the small one next to an ad. Only this one field is
   // read from the token, and it is used for the notes alone.
   function playerKind(url) {
@@ -470,8 +503,8 @@ function createWorkerHook(options) {
     const url = (typeof input === 'string' ? input : (input?.url ?? String(input))).trim();
     const channel = MASTER_URL.exec(url)?.[1];
     const playlist = playlists.get(url);
-    const player = channel && createPlayer(url, channel);
-    const firstRead = player && enabled && atMost(FIRST_READ_MS, keepReading(player)); // at the same time as the request itself
+    const { player, ready } = channel ? startPlayer(url, channel) : {};
+    const firstRead = ready && atMost(FIRST_READ_MS, ready); // at the same time as the request itself
     const response = await fetch(input, init);
     if (!channel && !notedOddStream && /^https:\/\/usher\.ttvnw\.net\/(?!vod\/)/.test(url)) {
       // A live stream that AdParry cannot read: its ads would play.
@@ -509,6 +542,7 @@ function createWorkerHook(options) {
 
   return {
     fetch: hookedFetch,
+    expect, // the page goes to this channel
     setEnabled(value) {
       enabled = value;
     },

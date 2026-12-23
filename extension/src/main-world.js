@@ -137,10 +137,19 @@
       port = event.ports[0];
       port.onmessage = ({ data }) => {
         if (data.liveCopy) hook.addLiveCopy(data.liveCopy);
+        else if (data.expect) hook.expect(data.expect);
         else hook.setEnabled(data.enabled);
       };
     });
   }
+
+  // Twitch goes from one channel to the next without loading a new page. The player's worker hears of it at once, so that it
+  // can open the waiting sessions in time, see expect in worker-hook.js. In a browser that cannot tell, they open later.
+  const NOT_CHANNELS = ['directory', 'search', 'settings', 'subscriptions', 'inventory', 'wallet', 'friends', 'turbo', 'store', 'drops'];
+  window.navigation?.addEventListener('currententrychange', () => {
+    const channel = /^\/(\w{1,25})\/?$/.exec(location.pathname)?.[1];
+    if (channel && !NOT_CHANNELS.includes(channel)) for (const port of workerPorts) port.postMessage({ expect: channel });
+  });
 
   function isTwitchBlob(url) {
     try {
