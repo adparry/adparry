@@ -14,7 +14,8 @@ Show that nothing important got worse. In this order:
 
 A gain further down never makes up for a loss further up. A faster start that lets one more ad through is a worse version.
 
-Do all of this, every time, for every change in `extension/`:
+Do all of this, every time, for every change in `extension/` (the `verify` skill in
+[.claude/skills/verify](.claude/skills/verify/SKILL.md) says how, and adds a check that loads the extension in a browser):
 
 1. `npm test`
 2. `npm run eval` compares your files with the last release on an imitation of Twitch. It takes 10 seconds.
