@@ -55,3 +55,10 @@ the player's own, which is what keeps them free of ads on the days when Twitch i
 - When `main-world.js` tells the hook something new, `eval/simulated.js` and `eval/live.js` have to do the same. They stand in
   for it.
 - The live eval opens a few dozen streams at once without playing them. Keep it that small.
+
+## The contributor license agreement
+
+- A pull request from Grene98's account with only the owner's own work: delete the agreement line from the template, and do not ask
+  about it. The agreement is with the owner, so there is nothing to accept.
+- Any other pull request, or one with someone else's work in it: keep the line, and leave the box empty. Only the person who made
+  the work can accept the agreement. Never tick it for anyone.
