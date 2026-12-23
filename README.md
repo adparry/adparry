@@ -33,9 +33,7 @@
 | --- | --- |
 | Chrome, Brave, Opera, Vivaldi | [Chrome Web Store](https://chromewebstore.google.com/detail/gggjhpejkjbcfhngoigcodooimgcmijm) |
 | Firefox 140 or newer | [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/adparry-ad-blocker-for-twitch/) |
-| Edge | Edge Add-ons (coming soon) |
-
-In Edge you can install it by hand until then. That takes about a minute.
+| Edge | [Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/ahijmbhajnjhhbibkflohflcnendgham) |
 
 Use only one Twitch ad blocker at a time. They all change the same part of the page and get in each other's way.
 
