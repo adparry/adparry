@@ -1,6 +1,6 @@
 # AdParry contributor license agreement
 
-Version 1.0, 14 December 2026
+Version 1.1, 24 December 2026
 
 This agreement is between you, the person who contributes to AdParry, and the owner of the GitHub account
 [Grene98](https://github.com/Grene98) (the "Maintainer"). It says what may be done with your contributions. **You keep your
@@ -32,7 +32,7 @@ contribution.
 ## 5. What you confirm
 
 - You made the contribution yourself, or you have the right to send it in under this agreement.
-- If it contains work by others, or work made with an AI tool, you said so in the pull request, with the source and its license.
+- If it contains work by others, you said so in the pull request, with the source and its license.
 - If your employer has rights to what you make, you have permission to contribute it, or your employer has given up those rights
   for it.
 - You will tell the Maintainer if you find out that any of this is no longer true.
@@ -51,7 +51,7 @@ section 4.
 You accept this agreement by signing it through the tool linked in your pull request or, if there is none, by writing this in
 the pull request from your own GitHub account:
 
-> I have read the AdParry contributor license agreement, version 1.0, and I accept it.
+> I have read the AdParry contributor license agreement, version 1.1, and I accept it.
 
 It applies to all your contributions to AdParry, including earlier ones. If you stop contributing, the licenses you already gave
 stay in force.

@@ -17,8 +17,8 @@ Thanks for helping! The most useful thing most people can do is to
 Keep it small: no dependencies, no new permissions, no servers, no tracking. `createPlaylistTools` and `createWorkerHook` are
 sent to Twitch's player as source text, so they can't use anything from outside themselves.
 
-Only send code you are allowed to share. If you used an AI tool, or took over code from another project, say so in the pull
-request. Code from projects with another license than MIT, BSD or Apache-2.0 can't be accepted.
+Only send code you are allowed to share. If you took over code from another project, name the project and its license in the
+pull request. Code from projects with another license than MIT, BSD or Apache-2.0 can't be accepted.
 
 ## Contributor license agreement
 
