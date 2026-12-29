@@ -100,7 +100,7 @@ function createWorkerHook(options) {
 
   // The session for the next ad is opened before it is needed, see keepReading.
   function session(player, type) {
-    if (!player.sessions.has(type)) {
+    if (!player.sessions.get(type)) {
       const opening = openSession(player, type).catch(() => null);
       player.sessions.set(type, opening);
       opening.then((variants) => {
@@ -407,7 +407,8 @@ function createWorkerHook(options) {
   // `how`: 'live' when the player's own stream is back, 'quiet' when the player stopped asking for playlists.
   function endBreak(player, how) {
     if (how === 'live') tally(player, null);
-    const { at, since, times } = player.adBreak;
+    const { at, since, times, replaced, adShown } = player.adBreak;
+    if (replaced && !adShown) onBlocked(); // a break of which the viewer saw a part does not count
     const parts = Object.entries(times).map(([what, ms]) => `${what} ${seconds(ms)}`);
     const ended = how === 'live' ? "back on the player's own stream" : 'this player stopped asking for playlists';
     note(player, `${ended} after ${seconds((how === 'live' ? now() : since) - at)}: ${parts.join(', ') || 'nothing played'}`);
@@ -470,8 +471,8 @@ function createWorkerHook(options) {
         return text; // the player gave up on this request: nobody will see the answer
       }
       if (backup) {
-        if (player.showing !== 'backup') onBlocked();
         player.showing = 'backup';
+        player.adBreak.replaced = true;
         keepReading(player); // a break can last for minutes, and the spare has to stay ready
         const answer = serve(backup.model, backup.from);
         return gave(player, 'second stream', `playing the second stream (${backup.type.name})`, answer);

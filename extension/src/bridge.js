@@ -7,6 +7,9 @@
   const MIN_GAP_MS = 15_000; // a real ad break is longer than this
   const { port1, port2 } = new MessageChannel();
   let lastCounted = -Infinity;
+  // The page was there first: Firefox also starts this script in tabs that were open when AdParry was installed. Twitch's
+  // player runs already then, and AdParry can only change it after a reload.
+  const cameLate = document.readyState === 'complete';
 
   // Throws if the extension was reloaded while this tab stayed open; a count or a note is not worth an error.
   function send(message) {
@@ -40,6 +43,11 @@
     lastCounted = performance.now();
     send('blocked');
   };
+
+  // The popup asks the tab it is opened on, see isRunning in popup.js.
+  chrome.runtime.onMessage.addListener((message, sender, respond) => {
+    if (message === 'running?') respond(!cameLate);
+  });
 
   window.postMessage({ adParry: 'bridge' }, location.origin, [port2]);
   chrome.storage.local.get({ enabled: true }).then(({ enabled }) => port1.postMessage({ enabled }));
