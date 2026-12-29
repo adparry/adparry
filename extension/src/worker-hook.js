@@ -209,12 +209,14 @@ function createWorkerHook(options) {
         ask([player.renewed]);
       };
       // The next step is taken when there is no answer without an ad, or none at all for a while.
-      for (const step of [() => ask([waiting[0]]), () => ask([waiting[1]]), renew, () => ask(others)]) {
+      const steps = [() => ask([waiting[0]]), () => ask([waiting[1]]), renew, () => ask(others)];
+      if (player.onLastResort) steps.unshift(() => ask([LAST_RESORT]));
+      for (const step of steps) {
         step();
         const found = await atMost(HEAD_START_MS, firstOf(answers));
         if (found) return found;
       }
-      return (await firstOf(answers)) ?? ask([LAST_RESORT])[0];
+      return (await firstOf(answers)) ?? (player.onLastResort ? null : ask([LAST_RESORT])[0]);
     };
     const found = await atMost(SEARCH_TIMEOUT_MS, search());
     if (found && found.type === player.renewed) {
@@ -226,9 +228,25 @@ function createWorkerHook(options) {
       found.type = replaces;
     }
     noteChange(player, 'search', `asked ${listed(asked)}: ${found ? `using ${found.type.name}` : 'none without an ad'}`);
-    if (found) player.goodType = found.type;
-    else player.searchAgainAt = now() + RETRY_MS;
+    player.onLastResort = found?.type === LAST_RESORT;
+    if (player.onLastResort) leaveLastResort(player, wanted);
+    else if (found) player.goodType = found.type;
+    if (!found) player.searchAgainAt = now() + RETRY_MS;
     return found;
+  }
+
+  // The last resort looks bad, so it is only for as long as there is nothing better. Whether a waiting session has come out
+  // of the break is looked up on the side: the player does not wait for it, and gets that session with its next request.
+  function leaveLastResort(player, wanted) {
+    if (now() < player.lookAgainAt) return;
+    player.lookAgainAt = now() + RETRY_MS;
+    for (const type of waitingTypes(player)) {
+      readSession(player, type, wanted).then((better) => {
+        if (!better || !player.onLastResort) return;
+        player.onLastResort = false;
+        player.goodType = type;
+      });
+    }
   }
 
   // Twitch can open a second player of the channel during a break, such as the picture-by-picture one next to the ad,
@@ -272,6 +290,8 @@ function createWorkerHook(options) {
       variants: [],
       sessions: new Map(waiting.map((type) => [type, Promise.resolve(sessions[type.name])])), // type -> promise of its variants
       goodType: null,
+      onLastResort: false, // while a break is played from LAST_RESORT, see leaveLastResort
+      lookAgainAt: 0,
       renewed: null, // the new session opened in this break, see findAdFree
       searchAgainAt: 0,
       lastKeptAt: -Infinity,
@@ -412,6 +432,7 @@ function createWorkerHook(options) {
     const ended = how === 'live' ? "back on the player's own stream" : 'this player stopped asking for playlists';
     note(player, `${ended} after ${seconds((how === 'live' ? now() : since) - at)}: ${parts.join(', ') || 'nothing played'}`);
     player.adBreak = null;
+    player.onLastResort = false;
     if (player.renewed) player.sessions.delete(player.renewed);
     player.renewed = null;
   }
