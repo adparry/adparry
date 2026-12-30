@@ -52,6 +52,7 @@ async function watch({ ads = [], backupAds = {}, freshAds = 0, joinsBreak = fals
     }
     if (url.startsWith('https://usher.')) {
       const token = new URL(url).searchParams.get('token');
+      if (token.startsWith('android')) return new Response(master(token, VARIANTS.filter(([id]) => id === '360p30')));
       return new Response(master(token === 'mine' ? 'own' : token, token === 'mine' ? ownVariants : undefined));
     }
     const [session, file] = url.slice(host.length + 1).split('/');
@@ -382,6 +383,36 @@ test('other requests pass straight through', async () => {
   const init = { method: 'POST' };
   assert.equal(await hook.fetch('https://example.com/a.ts', init), answer);
   assert.deepEqual(seen, [['https://example.com/a.ts', init]]);
+});
+
+// The last resort has 360p at most, so it is for when there is nothing else.
+const playedAt = (viewer, from, to) => [...new Set(viewer.played.filter(({ n }) => n >= from && n < to).map(({ quality }) => quality))];
+const allButLastResort = (ads) => ({ ps4: ads, ps5: ads, embed: ads, popout: ads });
+
+test('after a break at 360p, the next break is played at the full quality again', async () => {
+  const { viewer, state, adsPlayed } = await watch({ ads: [[5010, 5026], [5100, 5116]], backupAds: allButLastResort(MID_ROLL), polls: 150 });
+  viewer.assertSeamless();
+  assert.equal(adsPlayed, 0);
+  assert.equal(state.blocked, 2);
+  assert.deepEqual(playedAt(viewer, 5012, 5024), ['360p30']);
+  assert.deepEqual(playedAt(viewer, 5050, 5150), ['1080p60']);
+});
+
+test('360p is left in the middle of a break, once a waiting session has no ad any more', async () => {
+  const { viewer, adsPlayed } = await watch({ ads: [[5010, 5100]], backupAds: allButLastResort(MID_ROLL), polls: 130 });
+  viewer.assertSeamless();
+  assert.equal(adsPlayed, 0);
+  assert.deepEqual(playedAt(viewer, 5012, 5024), ['360p30']);
+  assert.deepEqual(playedAt(viewer, 5040, 5130), ['1080p60']);
+});
+
+test('at 360p, waiting sessions that do not answer do not hold up the player', async () => {
+  const slow = (url) => url.includes('/ps4-') && slow.on;
+  const at = { 14: () => (slow.on = true) };
+  const { viewer, state, adsPlayed } = await watch({ ads: MID_ROLL, backupAds: allButLastResort(MID_ROLL), slow, at, polls: 24 });
+  viewer.assertSeamless();
+  assert.equal(adsPlayed, 0);
+  assert.ok(state.requests.some(({ url }) => slow(url)));
 });
 
 // The notes for "Report an ad" in the popup.
