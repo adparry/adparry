@@ -64,9 +64,8 @@ Use only one Twitch ad blocker at a time. They all change the same part of the p
 - Now and then an ad still gets through, for example when you open the same stream in a second tab within a minute. Twitch
   then counts both as the same ad break.
 - Some channels run ad breaks that Twitch puts in every copy of the stream for the first 20 to 30 seconds. If Twitch shows
-  the stream in a small player next to the ad, AdParry plays that one in the big player. If not, it plays Twitch's own
-  recording of the stream, which is a little behind: you see up to half a minute again, and stay about that far behind the
-  chat until you reload the page. Not every channel has a recording, and without one the ad plays.
+  the stream in a small player next to the ad, AdParry plays that one in the big player. If not, it has nothing to switch
+  to, so those seconds play.
 
 ## Saw an ad?
 

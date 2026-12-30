@@ -11,7 +11,6 @@ const { loadVersion } = require('./versions.js');
 
 const CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko'; // Twitch's public website id, as in worker-hook.js
 const POLL_MS = 2000;
-const RECORDING_POLL_MS = 10_000; // the player asks less often for a playlist with pieces of 10 seconds. Measured on 30 Dec 2026
 const CLICK_MS = 300; // from the click on a channel to the player asking for the stream, measured on 23 Dec 2026
 const START_MS = 90_000; // an ad that begins later than this is one in the middle of the stream
 const WATCH_MS = 45_000; // most ads at the start of a stream last 15 to 30 seconds
@@ -60,7 +59,7 @@ function readPlaylist(text) {
     else if (line === '#EXT-X-DISCONTINUITY') n = null;
     else if (line && !line.startsWith('#')) {
       const live = info[2].trim() === 'live';
-      segments.push({ number: number++, at, duration: Number(info[1]), live, n: live ? n : null, recorded: /\/\/[^/]*\.cloudfront\.net\//.test(line) });
+      segments.push({ number: number++, at, duration: Number(info[1]), live, n: live ? n : null });
       if (n !== null) n += 1;
     }
   }
@@ -75,7 +74,7 @@ function isSame(a, b) {
 // Stands in for Twitch's player: what it would have played, and what would have gone wrong.
 function createViewer() {
   const seen = new Map(); // number -> segment
-  const result = { adPlayed: 0, skipped: 0, repeated: 0, recorded: 0, stalled: 0, broken: null, hole: null }; // `hole`: the first one, to look into
+  const result = { adPlayed: 0, skipped: 0, stalled: 0, broken: null, hole: null }; // `hole`: the first one, to look into
   let lastStart = -1;
   let last = null; // the newest segment played
   let buffered = 0;
@@ -84,7 +83,7 @@ function createViewer() {
     result,
     // Counts from here on. What was played before is still known, so an ad that is still listed is not counted again.
     startCounting() {
-      Object.assign(result, { adPlayed: 0, skipped: 0, repeated: 0, recorded: 0, stalled: 0, hole: null });
+      Object.assign(result, { adPlayed: 0, skipped: 0, stalled: 0, hole: null });
     },
     watch(segments, now) {
       if (!segments.length) return;
@@ -105,16 +104,12 @@ function createViewer() {
           // The numbers start again at 0 when the streamer's broadcast does, seen on 23 Dec 2026. Then only the time tells.
           const numbered = segment.n !== null && last.n !== null && Math.abs(segment.n - last.n) < 100;
           const hole = numbered ? (segment.n - last.n - 1) * segment.duration : segment.at - last.at - last.duration;
-          const viaRecording = last.recorded || segment.recorded;
-          if (viaRecording && hole < 0) {
-            result.repeated -= hole; // it begins with a part that was played already
-          } else if (Math.abs(hole) > (viaRecording ? 2 : 0.5)) { // the times of two sources are up to 2 seconds apart
+          if (Math.abs(hole) > 0.5) {
             result.skipped += Math.abs(hole); // a repeat is as bad as a hole
             result.hole ??= { after: last, next: segment };
           }
         }
         if (!segment.live) result.adPlayed += segment.duration;
-        if (segment.recorded) result.recorded += segment.duration;
         buffered += segment.duration;
         last = segment;
       }
@@ -184,8 +179,7 @@ async function visit(version, { channel, from, watch = WATCH_MS, middle = false,
     result.ready = isRead.size;
     const began = performance.now();
     let starting = middle;
-    let next = began;
-    while (performance.now() - began < watch && !(isEnough() && !ownHasAd)) {
+    for (let i = 0; performance.now() - began < watch && !(isEnough() && !ownHasAd); i++) {
       if (starting && performance.now() - began > START_MS && !ownHasAd) {
         starting = false;
         offered.clear();
@@ -193,11 +187,9 @@ async function visit(version, { channel, from, watch = WATCH_MS, middle = false,
       }
       const reply = await hook.fetch(playlist, { signal: AbortSignal.timeout(15_000) });
       if (!reply.ok) throw new Error(`Twitch answered ${reply.status}`);
-      const segments = readPlaylist(await reply.text());
-      viewer.watch(segments, performance.now() / 1000);
+      viewer.watch(readPlaylist(await reply.text()), performance.now() / 1000);
       if (middle && !starting) countBreaks();
-      next += segments.length && segments.every(({ recorded }) => recorded) ? RECORDING_POLL_MS : POLL_MS;
-      await sleep(Math.max(0, next - performance.now()));
+      await sleep(Math.max(0, began + (i + 1) * POLL_MS - performance.now()));
     }
   } catch (error) {
     result.failed = String(error?.message ?? error);

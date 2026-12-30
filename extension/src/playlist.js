@@ -100,8 +100,6 @@ function createPlaylistTools() {
     return model;
   }
 
-  const hasAd = (model) => model.ranges.some((line) => AD_RANGE.test(line));
-
   // Index of the first segment after the last ad: 0 without ads, segments.length if the playlist ends in an ad.
   function liveTailStart(model) {
     return model.segments.findLastIndex((segment) => !segment.live) + 1;
@@ -140,9 +138,8 @@ function createPlaylistTools() {
     }
 
     // Returns the playlist text for the player, or null if this playlist is too old to be of use. With `hideAds`, a
-    // playlist of live segments also loses the first signs of the ad that comes after them. With `keepAll`, segments that
-    // the player has never seen all follow what it has, not only those close to the live edge.
-    return function serve(model, from = 0, hideAds = false, keepAll = false) {
+    // playlist of live segments also loses the first signs of the ad that comes after them.
+    return function serve(model, from = 0, hideAds = false) {
       let segments = model.segments.slice(from);
       if (!segments.length) return null;
       const ownTime = (segment) => (model.source === 'own' ? segment.time : NaN);
@@ -159,7 +156,7 @@ function createPlaylistTools() {
       const clash = segments.findLastIndex(({ key }, i) => !fits(key, start + i));
       if (clash > known || (known < 0 && next !== null && start < next)) {
         // The new segments do not fit: continue after the newest number, close to the live edge.
-        segments = segments.slice(Math.max(known + 1, keepAll ? 0 : segments.length - JOIN_SEGMENTS));
+        segments = segments.slice(Math.max(known + 1, segments.length - JOIN_SEGMENTS));
         start = next;
         jump = true;
       } else if (clash >= 0) {
@@ -214,7 +211,7 @@ function createPlaylistTools() {
       ranges.length === model.ranges.length &&
       tail.length === model.tail.length &&
       segments.every((segment, i) => segment.discontinuity === model.segments[i].discontinuity);
-    if (unchanged && model.text) return model.text;
+    if (unchanged) return model.text;
 
     const out = [...model.header, `#EXT-X-MEDIA-SEQUENCE:${start}`];
     if (model.elapsed !== null) {
@@ -236,63 +233,7 @@ function createPlaylistTools() {
     return out.join('\n') + '\n';
   }
 
-  // The playlist of a recording, such as the one Twitch makes of a stream while it is live. It lists everything from the
-  // start, so a segment's place in the broadcast is the sum of what comes before it. Returns null if there is an ad in it.
-  function parseRecording(text, address) {
-    if (AD_RANGE.test(text)) return null;
-    const segments = [];
-    let at = Number(/#EXT-X-TWITCH-ELAPSED-SECS:([\d.]+)/.exec(text)?.[1] ?? 0);
-    let duration = 0;
-    let map = null;
-    let discontinuity = false;
-    for (const line of text.split(/\r?\n/)) {
-      if (line.startsWith('#EXTINF:')) duration = Number.parseFloat(line.slice(8));
-      else if (line === '#EXT-X-DISCONTINUITY') discontinuity = true;
-      else if (line.startsWith('#EXT-X-MAP:')) map = line.replace(/URI="([^"]*)"/, (_, uri) => `URI="${new URL(uri, address)}"`);
-      else if (line && !line.startsWith('#')) {
-        segments.push({ url: new URL(line, address).href, at, duration, map, discontinuity });
-        at += duration;
-        discontinuity = false;
-      }
-    }
-    return { segments, end: at };
-  }
-
-  // The same as a playlist for a player that watches live. `live` is what it was given last, see livePoint.
-  function recordingAsLive({ segments, end }, first, live) {
-    const chosen = segments.slice(first);
-    const longest = Math.ceil(Math.max(...chosen.map(({ duration }) => duration)));
-    const header = live.header
-      .filter((line) => !line.startsWith('#EXT-X-TWITCH-TOTAL-SECS:'))
-      .map((line) => (line.startsWith('#EXT-X-TARGETDURATION:') ? `#EXT-X-TARGETDURATION:${Math.max(longest, Number(line.slice(22)))}` : line));
-    return {
-      text: null,
-      source: 'recording',
-      header: [...header, `#EXT-X-TWITCH-TOTAL-SECS:${end.toFixed(3)}`],
-      ranges: [],
-      segments: chosen.map(({ url, at, duration, map, discontinuity }, i) => {
-        const date = new Date(live.time + (at - live.at) * 1000);
-        const lines = [...(Number.isNaN(date.getTime()) ? [] : [`#EXT-X-PROGRAM-DATE-TIME:${date.toISOString()}`]), `#EXTINF:${duration.toFixed(3)},live`, url];
-        return { key: `recording:${first + i}`, time: NaN, live: true, seq: null, duration, discontinuity, map, lines };
-      }),
-      announced: [],
-      tail: [],
-      mediaSeq: 0,
-      elapsed: chosen[0].at,
-    };
-  }
-
-  // Where in the broadcast a live playlist ends: its newest segment has number `seq`, starts at second `at` and lasts
-  // `duration`. Null for a playlist with an ad in it, because then the seconds may not be right.
-  function livePoint(model) {
-    const last = model.segments.at(-1);
-    if (!last || last.seq === null || model.source === 'recording' || model.elapsed === null || liveTailStart(model) > 0) return null;
-    const total = model.segments.reduce((sum, segment) => sum + segment.duration, 0);
-    const duration = total / model.segments.length;
-    return { seq: last.seq, at: model.elapsed + total - last.duration, duration, time: last.time, map: last.map, header: model.header };
-  }
-
-  return { hasAd, parseRecording, recordingAsLive, livePoint, parseMaster, pickVariant, parseMedia, liveTailStart, createTrack };
+  return { parseMaster, pickVariant, parseMedia, liveTailStart, createTrack };
 }
 
 if (typeof module === 'object') module.exports = { createPlaylistTools };

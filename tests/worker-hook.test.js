@@ -5,7 +5,7 @@ const { describe } = test;
 const assert = require('node:assert/strict');
 const { createPlaylistTools } = require('../extension/src/playlist.js');
 const { createWorkerHook } = require('../extension/src/worker-hook.js');
-const { master, media, recording, VARIANTS, host, PIECE } = require('./fake-twitch.js');
+const { master, media, VARIANTS, host } = require('./fake-twitch.js');
 const { createViewer } = require('./viewer.js');
 
 const MASTER = 'https://usher.ttvnw.net/api/v2/channel/hls/somechannel.m3u8?sig=mine&token=mine&supported_codecs=h264&parent_domains=x';
@@ -16,7 +16,7 @@ const MASTER = 'https://usher.ttvnw.net/api/v2/channel/hls/somechannel.m3u8?sig=
 // `joinsBreak`, a backup session gets the viewer's ads unless it was read before the viewer's own session was. One that was
 // read in time still gets its `backupAds`.
 // `before` is the outcome of an earlier visit: the page was loaded again, and Twitch still remembers that visit.
-async function watch({ ads = [], backupAds = {}, freshAds = 0, joinsBreak = false, from = 5000, polls = 60, fmp4 = false, down = () => false, slow = () => false, expired = () => false, at = {}, ownVariants, quality = () => '1080p60', enabled = true, page, before, master: masterUrl = MASTER, noteFails = false, recorded = null, holdAds = false, step = () => 1 }) {
+async function watch({ ads = [], backupAds = {}, freshAds = 0, joinsBreak = false, from = 5000, polls = 60, fmp4 = false, down = () => false, slow = () => false, expired = () => false, at = {}, ownVariants, quality = () => '1080p60', enabled = true, page, before, master: masterUrl = MASTER, noteFails = false }) {
   // `page` stands in for the page's side of a quality change: the viewer watches `page.quality`.
   // With `page.auto` it starts at 360p and goes to 1440p at once, or as high as `page.ceiling`. As recorded, Auto only
   // looks at its ceiling between two requests: one that is not answered keeps it waiting.
@@ -44,10 +44,7 @@ async function watch({ ads = [], backupAds = {}, freshAds = 0, joinsBreak = fals
     if (slow(url, { init })) return new Promise((_, reject) => setTimeout(reject, 3000, new Error('timed out')));
     if (expired(url, state)) return new Response('gone', { status: 404 });
     if (url.startsWith('https://gql.twitch.tv/')) {
-      const { query, variables } = JSON.parse(init.body);
-      // `recorded` is the recording of the channel: { behind, status, fmp4 }, each of which can be left out.
-      if (query.includes('archiveVideo')) return Response.json({ data: { user: { stream: { archiveVideo: recorded && { id: '77', status: recorded.status ?? 'RECORDING' } } } } });
-      if (variables.isVod) return Response.json({ data: { videoPlaybackAccessToken: { value: 'recording', signature: 's' } } });
+      const { variables } = JSON.parse(init.body);
       const platform = variables.platform === 'web' ? variables.playerType : variables.platform;
       state.opened[platform] = (state.opened[platform] ?? 0) + 1;
       const name = `${platform}-${state.opened[platform]}`;
@@ -55,15 +52,10 @@ async function watch({ ads = [], backupAds = {}, freshAds = 0, joinsBreak = fals
     }
     if (url.startsWith('https://usher.')) {
       const token = new URL(url).searchParams.get('token');
-      if (token === 'recording' && recorded.answer) return new Response('', { status: recorded.answer });
       if (token.startsWith('android')) return new Response(master(token, VARIANTS.filter(([id]) => id === '360p30')));
       return new Response(master(token === 'mine' ? 'own' : token, token === 'mine' ? ownVariants : undefined));
     }
     const [session, file] = url.slice(host.length + 1).split('/');
-    if (session === 'recording') {
-      const text = recording({ fmp4, ...recorded, id: file.replace('.m3u8', ''), head: Math.min(state.head, recorded.stopsAt ?? Infinity) });
-      return new Response(recorded.change?.(text, state) ?? text);
-    }
     let joined = session === 'own' ? from : from - 40;
     const itsAds = backupAds[session] ?? backupAds[session.split('-')[0]] ?? [];
     let sessionAds = session === 'own' ? ads : itsAds;
@@ -81,9 +73,8 @@ async function watch({ ads = [], backupAds = {}, freshAds = 0, joinsBreak = fals
     if (noteFails) throw new Error('port closed');
     state.notes.push(note);
   };
-  const hook = createWorkerHook({ tools: createPlaylistTools(), fetch, enabled, holdAds, saved: state.saved, onSession, onNote, now: () => state.clock, onBlocked: () => state.blocked++, setQuality });
+  const hook = createWorkerHook({ tools: createPlaylistTools(), fetch, enabled, saved: state.saved, onSession, onNote, now: () => state.clock, onBlocked: () => state.blocked++, setQuality });
   const viewer = createViewer();
-  let served = '';
   const asked = performance.now();
   await hook.fetch(masterUrl);
   const startedAfter = performance.now() - asked;
@@ -95,11 +86,10 @@ async function watch({ ads = [], backupAds = {}, freshAds = 0, joinsBreak = fals
       const left = new Promise((resolve) => (moved = () => page.quality !== asked && resolve(null)));
       const reply = hook.fetch(`${host}/own/${asked}.m3u8`).then((response) => response.text());
       const text = await Promise.race([reply, left]);
-      if (text !== null) viewer.watch((served = text));
+      if (text !== null) viewer.watch(text);
     }
-    const segments = step(served); // how long the player waits before it asks again
-    state.head += segments;
-    state.clock += segments * 2000;
+    state.head += 1;
+    state.clock += 2000;
   }
   return { viewer, state, startedAfter, adsPlayed: viewer.played.filter(({ kind }) => kind === 'ad').length };
 }
@@ -226,113 +216,6 @@ test('plays the ad, and recovers, when every session has it', async () => {
   assert.equal(adsPlayed, 16);
   assert.equal(state.blocked, 0);
   assert.equal(viewer.played.at(-1).n, 5061);
-});
-
-const EVERYWHERE = (ads) => ({ ps4: ads, ps5: ads, embed: ads, popout: ads, android: ads });
-// The seconds of the broadcast that were played, in order, as [from, to) in live segments.
-const spans = (viewer) => viewer.played.map(({ kind, n }) => (kind === 'recording' ? [n * PIECE, (n + 1) * PIECE] : [n, n + 1]));
-
-for (const fmp4 of [false, true]) {
-  for (const behind of [0, 4, 10]) {
-    test(`when every session has the ad, the recording is played (${behind} s behind, ${fmp4 ? 'fMP4' : 'TS'})`, async () => {
-      const ads = [[5030, 5075]];
-      const { viewer, state, adsPlayed } = await watch({ ads, backupAds: EVERYWHERE(ads), recorded: { behind }, fmp4, polls: 100 });
-      assert.equal(adsPlayed, 0);
-      assert.equal(state.blocked, 1);
-      const played = spans(viewer);
-      let repeated = 0;
-      for (let i = 1; i < played.length; i++) {
-        assert.ok(played[i][0] <= played[i - 1][1], `a part is missing between ${played[i - 1]} and ${played[i]}`);
-        repeated += played[i - 1][1] - played[i][0];
-      }
-      assert.ok(repeated <= 17, `${repeated} segments were played twice`);
-      assert.equal(viewer.played.at(-1).kind, 'live');
-      assert.equal(viewer.played.at(-1).n, 5101);
-    });
-  }
-}
-
-// Measured on 30 Dec 2026: a player that is given pieces of 10 seconds asks for its playlist about every 10 seconds.
-test('a player that asks every 10 seconds while the recording plays comes back to the live stream', async () => {
-  // The recording can also be a little ahead, and then a new piece can be there each time that the player asks.
-  for (const [behind, later] of [-3, 0, 4, 10, 14].flatMap((one) => [0, 1, 2, 3, 4].map((later) => [one, later]))) {
-    const ads = [[5030 + later, 5075 + later]];
-    for (const wait of [4, 5, 6]) {
-      const step = (text) => (/recording-/.test(text) && !/\/live-/.test(text) ? wait : 1);
-      const { viewer, adsPlayed } = await watch({ ads, backupAds: EVERYWHERE(ads), recorded: { behind }, step, polls: 90 });
-      const played = spans(viewer);
-      for (let i = 1; i < played.length; i++) assert.ok(played[i][0] <= played[i - 1][1], `a part is missing between ${played[i - 1]} and ${played[i]}`);
-      assert.equal(adsPlayed, 0);
-      assert.equal(viewer.played.at(-1).kind, 'live');
-      assert.ok(viewer.played.findLast(({ kind }) => kind === 'recording').n * PIECE <= 5095, 'the recording played on after the break');
-    }
-  }
-});
-
-// Seen on 30 Dec 2026: Twitch opened its picture-by-picture player during the break. It had only seen the ad.
-test('a second player that opens in the break finds its place in the recording', async () => {
-  const ads = [[5030, 5075]];
-  let given;
-  const open = async (hook) => {
-    await hook.fetch(MASTER.replace('token=mine', 'token=second'));
-    given = await (await hook.fetch(`${host}/second/360p30.m3u8`)).text();
-  };
-  await watch({ ads, backupAds: { ...EVERYWHERE(ads), second: [[4960, 5075]] }, recorded: {}, at: { 40: open } });
-  assert.match(given, /recording-360p30-/);
-  assert.doesNotMatch(given, /\/ad-/);
-});
-
-test('an ad at the start of a stream that every session has is replaced by the recording', async () => {
-  const ads = [[5000, 5016]];
-  const { adsPlayed, viewer } = await watch({ ads, backupAds: EVERYWHERE([[5001, 5016]]), recorded: {} });
-  assert.equal(adsPlayed, 0);
-  assert.equal(viewer.played.at(-1).n, 5061);
-});
-
-test('the recording is only looked up when a waiting session has the ad', async () => {
-  const asked = ({ state }) => state.requests.filter(({ init }) => init.body?.includes('archiveVideo')).length;
-  assert.equal(asked(await watch({ ads: MID_ROLL, recorded: {} })), 0);
-  assert.equal(asked(await watch({ ads: MID_ROLL, backupAds: EVERYWHERE(MID_ROLL), recorded: {} })), 1);
-});
-
-const UNUSABLE = {
-  'is not being made': { status: 'RECORDED' },
-  'is for subscribers only': { answer: 403 },
-  'has an ad': { change: (text) => text + '#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad"\n' },
-  'is minutes behind': { behind: 200 },
-  'is in another container': { fmp4: true },
-  'has muted parts': { change: (text) => text.replaceAll('.ts', '-unmuted.ts') },
-};
-for (const [what, recorded] of Object.entries(UNUSABLE)) {
-  test(`a recording that ${what} is not played`, async () => {
-    const { viewer, state, adsPlayed } = await watch({ ads: MID_ROLL, backupAds: EVERYWHERE(MID_ROLL), recorded });
-    assert.equal(adsPlayed, 16);
-    assert.ok(state.notes.some(({ text }) => text.startsWith('recording: ')));
-    assert.ok(viewer.played.every(({ kind }) => kind !== 'recording'));
-    assert.equal(viewer.played.at(-1).n, 5061);
-  });
-}
-
-test('a recording that stops does not freeze the player', async () => {
-  const ads = [[5030, 5090]];
-  const { viewer, adsPlayed } = await watch({ ads, backupAds: EVERYWHERE(ads), recorded: { stopsAt: 5045 }, polls: 110 });
-  assert.ok(adsPlayed > 0);
-  assert.equal(viewer.played.at(-1).n, 5111);
-});
-
-test('with nothing to replace the ad, the picture is kept still, and the stream goes on after it', async () => {
-  const ads = [[5030, 5090]];
-  const { viewer, state, adsPlayed } = await watch({ ads, backupAds: EVERYWHERE(ads), holdAds: true, polls: 110 });
-  assert.equal(adsPlayed, 0);
-  assert.equal(state.blocked, 0, 'the viewer missed a part of the stream');
-  assert.equal(viewer.played.at(-1).n, 5111);
-});
-
-test('the picture is never kept still without the mark of an ad, or for more than five minutes', async () => {
-  const ads = [[5030, 5400]];
-  const { viewer } = await watch({ ads, backupAds: EVERYWHERE(ads), holdAds: true, polls: 200 });
-  assert.equal(viewer.played.at(-1).kind, 'ad');
-  assert.ok(viewer.played.findIndex(({ kind }) => kind === 'ad') > 0);
 });
 
 test('leaves the ad as soon as a session without it turns up', async () => {
@@ -577,7 +460,6 @@ test('the notes say which sessions had the ad, and when it played', async () => 
   const everywhere = { ps4: MID_ROLL, ps5: MID_ROLL, embed: MID_ROLL, popout: MID_ROLL, android: MID_ROLL };
   const { state } = await watch({ ads: MID_ROLL, backupAds: everywhere });
   assert.deepEqual(texts(state).slice(3), [
-    'recording: the channel makes none',
     'asked ps4 ad, ps4-spare ad, new ps4 ad, ps5 ad, embed ad, popout ad, autoplay ad: none without an ad',
     'playing the ad: no stream without it',
     "back on the player's own stream after 60 s: ad 60 s",
@@ -656,7 +538,7 @@ test('the notes end a break whose player Twitch closed, and name the kind of pla
   await hook.fetch(masterOf('site'));
   await hook.fetch(masterOf('picture-by-picture'));
   for (let i = 0; i < 3; i++, clock += 2000) await hook.fetch(`${host}/picture-by-picture/1080p60.m3u8`);
-  clock += 30_000;
+  clock += 20_000;
   await hook.fetch(`${host}/site/1080p60.m3u8`);
   assert.deepEqual(notes.filter((text) => /opened|stopped/.test(text)), [
     'opened the stream for the site player: 4 qualities',

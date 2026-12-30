@@ -26,13 +26,13 @@ addresses for you, and they can contain your IP address. They are only used to c
 
 ## What is sent, and to whom
 
-AdParry only runs on `www.twitch.tv` and only contacts Twitch (`gql.twitch.tv`, `usher.ttvnw.net`, Twitch's video
-servers under `ttvnw.net`, and the servers under `cloudfront.net` where Twitch keeps its recordings).
+AdParry only runs on `www.twitch.tv` and only contacts Twitch (`gql.twitch.tv`, `usher.ttvnw.net` and Twitch's video
+servers under `ttvnw.net`).
 
 While you watch a live stream, it asks Twitch for extra copies of that same stream, to have something to play during an ad:
 two to begin with, and a few more if those have an ad too. The requests hold the name of the channel you are watching,
-or have just clicked on. If every copy has the ad, it asks for Twitch's own recording of that stream as well. All of these
-are sent without your login and your cookies. As with anything your browser loads, Twitch sees your IP address.
+or have just clicked on. They are sent without your login and your cookies. As with anything your browser loads, Twitch sees
+your IP address.
 
 AdParry never sends its notes anywhere. **Report an ad** in the popup copies them to your clipboard and opens the report
 form on GitHub. You decide what to paste there and whether to post it, and a posted report can be read by everyone.
