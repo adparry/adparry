@@ -251,6 +251,29 @@ test('shows the rest of the ad, and recovers, when the backup is lost for good',
   assert.equal(viewer.played.at(-1).n, 5061);
 });
 
+test('a waiting session is kept when the connection drops for a moment, because a new one would get the ad', async () => {
+  const { viewer, state, adsPlayed } = await watch({
+    ads: MID_ROLL,
+    joinsBreak: true,
+    down: (url, { head }) => head === 5013 && !url.includes('/own/') && !url.includes('token=mine'),
+  });
+  assert.equal(adsPlayed, 0);
+  assert.equal(state.opened.ps4, 2);
+  viewer.assertSeamless();
+});
+
+test('after a sleep, the waiting sessions are read again before the player reads', async () => {
+  let slept = false;
+  const sleep = (hook, state) => {
+    state.clock += 600_000;
+    state.head += 300;
+    state.ownRead = false; // Twitch has forgotten the visit
+    slept = true;
+  };
+  const { adsPlayed } = await watch({ ads: [[5320, 5336]], joinsBreak: true, at: { 20: sleep }, expired: (url) => slept && /\/ps4-[12]\//.test(url) });
+  assert.equal(adsPlayed, 0);
+});
+
 test('opens a new session when the waiting one has expired', async () => {
   const opened = [];
   const { viewer, state, adsPlayed } = await watch({

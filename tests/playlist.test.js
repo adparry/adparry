@@ -72,3 +72,28 @@ test('hides an ad that Twitch announces ahead of time, and only that', () => {
     assert.equal(tools.createTrack()(own), text, 'switched off, the playlist stays as it is');
   }
 });
+
+test('goes on when the broadcast starts again and its numbers begin at 0', () => {
+  const serve = tools.createTrack();
+  const numbers = [...Array(100).keys(), ...Array(120).keys()]; // the first broadcast lasted 200 seconds
+  const played = new Map(); // number -> address
+  for (let head = 14; head < numbers.length; head++) {
+    const lines = ['#EXTM3U', '#EXT-X-TARGETDURATION:6', `#EXT-X-MEDIA-SEQUENCE:${head - 14}`];
+    for (let i = head - 14; i <= head; i++) {
+      const starts = numbers[i] === 0 && i > 0;
+      if (starts) lines.push('#EXT-X-DISCONTINUITY');
+      if (starts || i === head - 14) lines.push(`#EXT-X-TWITCH-LIVE-SEQUENCE:${numbers[i]}`);
+      lines.push(`#EXT-X-PROGRAM-DATE-TIME:${new Date(1.797e12 + i * 2000).toISOString()}`, '#EXTINF:2.000,live', `https://cdn.example/${i}.ts`);
+    }
+    const text = serve(tools.parseMedia(lines.join('\n') + '\n'), 0, true);
+    assert.ok(text, `nothing new at ${head}`);
+    let number = Number(/#EXT-X-MEDIA-SEQUENCE:(\d+)/.exec(text)[1]);
+    const urls = text.split('\n').filter((line) => line.startsWith('https://'));
+    assert.equal(urls.at(-1), `https://cdn.example/${head}.ts`);
+    for (const url of urls) {
+      assert.equal(played.get(number) ?? url, url, `number ${number} was used twice`);
+      played.set(number++, url);
+    }
+  }
+  assert.deepEqual([...played.values()], numbers.map((_, i) => `https://cdn.example/${i}.ts`));
+});
