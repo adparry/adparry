@@ -8,7 +8,10 @@
     "test": "node --test tests/*.test.js",
     "build": "node scripts/build.js",
     "eval": "node eval/run.js",
+    "eval:replay": "node eval/run.js replay",
+    "eval:quick": "node eval/run.js quick",
     "eval:live": "node eval/run.js live",
+    "eval:record": "node eval/record.js",
     "eval:browser": "node eval/browser.js"
   },
   "engines": { "node": ">=22" }

@@ -19,9 +19,16 @@ Do all of this, every time, for every change in `extension/` (the `verify` skill
 
 1. `npm test`
 2. `npm run eval` compares your files with the last release on an imitation of Twitch. It takes 10 seconds.
-3. `npm run eval:live` does the same on real channels with real ads. It takes about 20 minutes. Do not skip it because the
-   first two passed: the imitation only knows what we have measured before, and Twitch changes.
-4. `npm run eval:browser` makes `dist/test-extension`, which holds the last release and your files. The evals above run the hook
+3. `npm run eval:replay` does the same with real ad breaks that were recorded on Twitch. It takes seconds. It needs recordings
+   of the last 14 days, 17 at the start of a stream and 17 in the middle: `npm run eval:record` makes them, in about 15 minutes
+   at a time. Nobody has to wait for that, and they serve every later change.
+4. `npm run eval:quick` sends your version to 20 real channels for one minute, and says whether anything is clearly wrong
+   today. It only sees ads at the start of a stream. Do not skip it because the first three passed: Twitch changes.
+5. `npm run eval:live` compares both versions on real channels, in the middle of a stream too. It takes 10 to 25 minutes, so run
+   it only when the faster ones cannot tell:
+   - the replay is UNSURE because your version asked for something that was not recorded, or
+   - your change is about when a session is opened or read, or how often. A recording cannot show how Twitch reacts to that.
+6. `npm run eval:browser` makes `dist/test-extension`, which holds the last release and your files. The evals above run the hook
    without a browser, so they do not cover `main-world.js`, `bridge.js`, `background.js` and the popup. This has to be a
    person's own browser: on 23 December 2026 Twitch gave an automated one no ads at all, and that proves nothing.
    - Ask the person to switch their AdParry off and to load that folder. Do not call this step done before that has happened.
@@ -32,15 +39,15 @@ Do all of this, every time, for every change in `extension/` (the `verify` skill
      still for 14 to 40 seconds, in the old version and in the new one.
    - Never open more than 5 tabs at a time, counting every browser you started. Leave the sound settings as they were.
 
-Then put the tables of both evals in the pull request, and say what you did not test.
+Then put the tables of the evals in the pull request, and say what you did not test.
 
 How to read the verdict:
 
 - **OK** (exit code 0): not worse than the last release, as far as this number of visits can tell.
 - **WORSE** (1): do not release it. Find out why. Do not change the limits in `eval/verdict.js` to get past it.
 - **UNSURE** (2): too few ads. That is not a pass: run `npm run eval:live` again, best at another time of day. Runs of the same
-  code count together, all of them, so one run is seldom enough: it meets about 12 ads in the middle of a stream, and at least 17
-  are needed. Do not delete a run that went badly from `dist/live-runs`.
+  code count together, all of them. At least 17 breaks in the middle of a stream are needed, and a run stops by itself when it has
+  met 20. Do not delete a run that went badly from `dist/live-runs`, or a recording in which ads got through.
 
 A run in which Twitch showed no ads says nothing about ads. Before you believe a test of your own, run it without AdParry and
 see the ad. The live eval does so by itself ("without AdParry, an ad was shown in 5 of 5 breaks").
@@ -55,7 +62,12 @@ the player's own, which is what keeps them free of ads on the days when Twitch i
   purpose and checks that the eval says so. An eval that cannot fail is worth nothing.
 - When `main-world.js` tells the hook something new, `eval/simulated.js` and `eval/live.js` have to do the same. They stand in
   for it.
-- The live eval opens a few dozen streams at once without playing them. Keep it that small.
+- The live eval opens a few dozen streams at once without playing them. Keep it that small. More streams do not make it better:
+  on 30 December 2026 ads began to get through after some 30 minutes of testing from one address, in both versions, and nobody
+  could tell whether the test itself was the cause.
+- A replay takes the recorded answers as given. It must never make up an answer that was not recorded: it says so, and the visit
+  does not count. `eval/record.js` has the list of sessions to record. A new session type in `worker-hook.js` belongs there too.
+- A recording holds no address, no token and no name of a channel. `clean` in `eval/record.js` keeps only what it knows.
 
 ## The contributor license agreement
 

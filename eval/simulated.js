@@ -158,4 +158,4 @@ async function simulate(version, number) {
   return result;
 }
 
-module.exports = { simulate };
+module.exports = { simulate, createClock, Reply };
