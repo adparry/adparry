@@ -15,7 +15,7 @@ const { createPlaylistTools } = require('../extension/src/playlist.js');
 const { findChannels, readPlaylist } = require('./live.js');
 
 const option = { type: 'string' };
-const { values } = parseArgs({ options: { minutes: option, channels: option, out: option, first: option } });
+const { values } = parseArgs({ strict: require.main === module, options: { minutes: option, channels: option, out: option, first: option } });
 const MINUTES = Number(values.minutes ?? 90);
 const CHANNELS = Number(values.channels ?? 12);
 const OUT = values.out ?? path.join(__dirname, '../dist/leaks');
@@ -241,7 +241,7 @@ function clean({ states }) {
   return first.state !== 'live' ? `${first.state} at ${Math.round(first.t)} s` : `live from ${Math.round(first.t)} s${ad ? `, ad after ${Math.round(ad.t - first.t)} s` : ', never an ad'}`;
 }
 
-(async () => {
+if (require.main === module) (async () => {
   const until = Date.now() + MINUTES * 60_000;
   const { withAds, without } = await findChannels();
   const chosen = [...new Set([...(values.first?.split(',') ?? []), ...without, ...withAds])];
@@ -274,3 +274,5 @@ function clean({ states }) {
     for (const one of wide ?? []) console.log(`  new ${one.name}: ${one.problem ?? clean(one)}`);
   }
 })();
+
+module.exports = { open, read, kind };
