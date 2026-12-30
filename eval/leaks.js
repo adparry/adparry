@@ -3,7 +3,9 @@
 // Measures ad breaks that reach every session: which sessions get the ad, and how long after they are first read in the break.
 //   node eval/leaks.js [--minutes 120] [--channels 4] [--out dist/leaks] [--first name,name]
 // Per channel: the player's own session, two waiting ones, and six that nobody reads in the break until 15 to 120 seconds
-// into it. In the first few breaks that reach a waiting session, one new session of many kinds is opened as well.
+// into it. In the first few breaks that reach a waiting session, one new session of many kinds is opened as well, and three
+// more questions are asked: does every picture size of one session get the ad at the same time, is a new session under the
+// viewer's own ids treated as one that has had its ad, and does a playlist with an ad still announce live video?
 // It downloads no video. What it writes stays on this computer.
 'use strict';
 const { mkdirSync, appendFileSync } = require('node:fs');
@@ -41,9 +43,9 @@ const KINDS = [
   kind('ps4', 'site', { bare: true }, 'ps4, no options'),
 ];
 
-async function token(login, { platform, playerType }) {
+async function token(login, { platform, playerType, device }) {
   const query = 'query($login: String!, $playerType: String!, $platform: String!) { streamPlaybackAccessToken(channelName: $login, params: {platform: $platform, playerBackend: "mediaplayer", playerType: $playerType}) { value signature } }';
-  const response = await fetch('https://gql.twitch.tv/gql', { method: 'POST', headers: { 'Client-ID': CLIENT_ID, 'Content-Type': 'text/plain' }, body: JSON.stringify({ query, variables: { login, playerType, platform } }), signal: AbortSignal.timeout(8000) });
+  const response = await fetch('https://gql.twitch.tv/gql', { method: 'POST', headers: { 'Client-ID': CLIENT_ID, 'Content-Type': 'text/plain', ...(device && { 'X-Device-Id': device }) }, body: JSON.stringify({ query, variables: { login, playerType, platform } }), signal: AbortSignal.timeout(8000) });
   const answer = await response.json();
   return answer.data?.streamPlaybackAccessToken ?? { problem: String(answer.errors?.[0]?.message ?? response.status).slice(0, 80) };
 }
@@ -61,7 +63,7 @@ async function open(login, wanted) {
     session.rights = rights(got.value);
     const { v1, bare, ...usher } = wanted.usher;
     const url = new URL(`https://usher.ttvnw.net/api/${v1 ? '' : 'v2/'}channel/hls/${login}.m3u8`);
-    const options = bare ? { allow_source: true } : { allow_source: true, fast_bread: true, include_unavailable: true, p: Math.floor(Math.random() * 1e7), platform: 'web', play_session_id: crypto.randomUUID().replaceAll('-', ''), player_backend: 'mediaplayer', playlist_include_framerate: true, reassignments_supported: true, supported_codecs: 'av1,h265,h264', transcode_mode: 'cbr_v1' };
+    const options = bare ? { allow_source: true } : { allow_source: true, fast_bread: true, include_unavailable: true, p: Math.floor(Math.random() * 1e7), platform: 'web', play_session_id: wanted.play ?? crypto.randomUUID().replaceAll('-', ''), player_backend: 'mediaplayer', playlist_include_framerate: true, reassignments_supported: true, supported_codecs: 'av1,h265,h264', transcode_mode: 'cbr_v1' };
     for (const [key, value] of Object.entries({ ...options, ...usher, sig: got.signature, token: got.value })) url.searchParams.set(key, value);
     const master = await fetch(url, { signal: AbortSignal.timeout(8000) });
     if (!master.ok) throw new Error(`master ${master.status}`);
@@ -69,6 +71,7 @@ async function open(login, wanted) {
     if (!variants.length) throw new Error('no variants');
     session.heights = variants.map(({ height }) => height);
     session.url = variants[0].url;
+    session.variants = variants;
   } catch (error) {
     session.problem = String(error?.message ?? error).replace(/\S*:\/\/\S*/g, 'an address').slice(0, 80);
   }
@@ -93,6 +96,15 @@ async function read(session, zero = Date.now()) {
       if (!session.ads.has(attributes.ID)) session.ads.set(attributes.ID, { t: (now - zero) / 1000, hasAddress: /:\/\//.test(line), ...attributes });
     }
     const segments = readPlaylist(text);
+    // Video that Twitch announces ahead, seen while the playlist shows an ad: whether it comes from where the live video does.
+    if (segments.at(-1)?.live === false) {
+      const ahead = [...text.matchAll(/^#EXT-X-TWITCH-PREFETCH:(\S+)/gm)].map(([, url]) => new URL(url).host);
+      session.ahead = Math.max(session.ahead ?? 0, ahead.length);
+      session.sameHost = ahead.length > 0 && ahead.every((host) => session.liveHosts?.has(host));
+    } else {
+      session.liveHosts ??= new Set();
+      for (const [url] of text.matchAll(/^https:\S+$/gm)) session.liveHosts.add(new URL(url).host);
+    }
     const inAd = segments.at(-1)?.live === false;
     const liveAtEnd = segments.length - 1 - segments.findLastIndex(({ live }) => !live);
     session.lastAt = now;
@@ -106,22 +118,49 @@ async function read(session, zero = Date.now()) {
 const counts = { breaks: 0, leaks: 0, wide: 0 };
 const leaks = [];
 
-async function widen(login, zero) {
-  const made = [];
-  for (let i = 0; i < KINDS.length; i += 8) made.push(...(await Promise.all(KINDS.slice(i, i + 8).map((one) => open(login, one)))));
-  for (let i = 0; i < 12; i++) {
-    await Promise.all(made.map((one) => read(one, zero)));
+// Reads each until it has an ad, or until the break is over.
+async function readUntilAd(list, zero, over) {
+  while (!over() && (Date.now() - zero) / 1000 < 480) {
+    const left = list.filter((one) => one.url && !one.states.some(({ state }) => state !== 'live'));
+    if (!left.length) break;
+    await Promise.all(left.map((one) => read(one, zero)));
     await sleep(2500);
   }
-  return made;
+}
+
+async function widen(login, zero, ids, spare, over) {
+  const own = { ...PS4, ...ids };
+  const more = [
+    { ...own, name: "ps4, the viewer's device and play session" },
+    { ...own, play: undefined, name: "ps4, the viewer's device" },
+    { ...own, device: undefined, name: "ps4, the viewer's play session" },
+    { ...own, ...kind('web', 'site'), name: "web, the viewer's device and play session" },
+  ];
+  // The other picture sizes of a session of which nothing was read since the break began: one more every 15 seconds.
+  const sizes = (spare.variants ?? []).map((variant, i) => ({ name: `size ${variant.height} of one session, first read ${i * 15} s later`, url: variant.url, problem: null, states: [], ads: new Map() }));
+  const later = Promise.all(sizes.map(async (one, i) => {
+    await sleep(i * 15_000);
+    if (!over()) await readUntilAd([one], zero, over);
+  }));
+  const made = [];
+  const kinds = [...more, ...KINDS];
+  for (let i = 0; i < kinds.length; i += 8) {
+    const group = await Promise.all(kinds.slice(i, i + 8).map((one) => open(login, one)));
+    await Promise.all(group.map((one) => read(one, zero)));
+    made.push(...group);
+  }
+  await Promise.all([readUntilAd(made, zero, over), later]);
+  return [...sizes, ...made];
 }
 
 async function watch(login, until) {
-  const own = await open(login, kind('web', 'site'));
+  const ids = { device: crypto.randomUUID().replaceAll('-', ''), play: crypto.randomUUID().replaceAll('-', '') };
+  const own = await open(login, { ...kind('web', 'site'), ...ids });
   if (!own.url) throw new Error(own.problem);
   const waiting = await Promise.all([1, 2].map(() => open(login, PS4)));
   let idle = await Promise.all(STAGES.map(() => open(login, PS4)));
   let cold = await open(login, PS4); // its playlist is not read at all before the break
+  let spare = await open(login, PS4); // the same, for its picture sizes
   await Promise.all([...waiting, ...idle].map((one) => read(one)));
   let since = null; // { zero, over, leaked, used: Set, wide }
   let idleAt = Date.now();
@@ -154,13 +193,15 @@ async function watch(login, until) {
         console.log(`${new Date().toISOString().slice(11, 19)} ${login}: the ad reached a waiting session ${Math.round(t)} s into the break`);
         if (counts.wide < WIDE) {
           counts.wide += 1;
-          since.wide = widen(login, since.zero);
+          const now = since;
+          since.wide = widen(login, since.zero, ids, spare, () => now.ended);
         }
       }
       if (since.leaked !== null) await Promise.all([...idle.filter((_, i) => t >= STAGES[i]), ...(t >= 30 ? [cold] : [])].map((one) => read(one, since.zero)));
       since.over = seen && !seen.inAd ? since.over + 1 : 0;
       if (since.over >= 5 || t > 480) {
-        const brief = ({ name, problem, rights: allowed, states, ads, heights }) => ({ name, problem, rights: allowed, heights, states, ads: [...ads.values()].slice(0, 12) });
+        since.ended = true;
+        const brief = ({ name, problem, rights: allowed, states, ads, heights, ahead, sameHost }) => ({ name, problem, rights: allowed, heights, ahead, sameHost, states, ads: [...ads.values()].slice(0, 12) });
         const wide = since.wide ? (await since.wide).map(brief) : null;
         const entry = { login, seconds: Math.round(t), leaked: since.leaked, own: brief(own), waiting: waiting.map(brief), idle: idle.map((one, i) => ({ stage: STAGES[i], ...brief(one) })), cold: brief(cold), wide };
         tell('break', entry);
@@ -168,6 +209,7 @@ async function watch(login, until) {
           leaks.push(entry);
           idle = await Promise.all(STAGES.map(() => open(login, PS4)));
           cold = await open(login, PS4);
+          spare = await open(login, PS4);
           await Promise.all(idle.map((one) => read(one)));
         }
         for (const one of [own, ...waiting, ...idle, cold]) one.states = [];
@@ -220,6 +262,7 @@ function clean({ states }) {
   console.log(`\n${counts.breaks} breaks in the middle of a stream, ${counts.leaks} reached a waiting session. All readings: ${file}`);
   for (const { login, seconds, leaked, own, waiting, idle, cold, wide } of leaks) {
     console.log(`\n${login}: break of ${seconds} s, leaked after ${Math.round(leaked)} s; own ${own.states.map(({ t, state }) => `${state} ${Math.round(t)}`).join(' ')}`);
+    console.log(`  live video announced during the ad: ${own.ahead ?? 0} pieces${own.ahead ? `, from the host of the live video: ${own.sameHost}` : ''}`);
     waiting.forEach((one) => console.log(`  waiting: ${clean(one)}`));
     idle.forEach((one) => console.log(`  first read at ${one.stage} s: ${clean(one)}`));
     console.log(`  playlist never read before: ${clean(cold)}`);
