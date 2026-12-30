@@ -73,7 +73,7 @@ test('the player of the live eval counts ads, holes and pauses', () => {
   const playlist = (options) => readPlaylist(media({ joined: 4900, prefetch: false, ...options }));
   const viewer = createViewer();
   for (let i = 0; i < 20; i++) viewer.watch(playlist({ head: 5000 + i, ads: [[5005, 5010]] }), i * 2);
-  assert.deepEqual(viewer.result, { adPlayed: 10, skipped: 0, stalled: 0, broken: null, hole: null });
+  assert.deepEqual(viewer.result, { adPlayed: 10, skipped: 0, repeated: 0, recorded: 0, stalled: 0, broken: null, hole: null });
   viewer.watch(playlist({ head: 5019, ads: [[5005, 5010]] }), 60);
   assert.equal(viewer.result.stalled, 16, 'nothing new for 22 seconds, with 6 in hand');
   viewer.watch(readPlaylist(media({ joined: 4900, head: 4990 })), 61);
@@ -85,11 +85,22 @@ test("the player of the live eval goes by the broadcast's own numbers, not by th
   const viewer = createViewer();
   viewer.watch(segments(0), 0);
   viewer.watch(segments(2, -1.765), 4); // recorded: another session's clock
-  assert.deepEqual(viewer.result, { adPlayed: 0, skipped: 0, stalled: 0, broken: null, hole: null });
+  assert.deepEqual(viewer.result, { adPlayed: 0, skipped: 0, repeated: 0, recorded: 0, stalled: 0, broken: null, hole: null });
   viewer.watch(segments(4).map((one) => ({ ...one, n: one.n + (one.number > 7 ? 3 : 0) })), 8);
   assert.equal(viewer.result.skipped, 6);
   viewer.watch(segments(5).map((one) => ({ ...one, n: one.n + 50 })), 10);
   assert.match(viewer.result.broken, /used twice/);
+});
+
+test('the player of the live eval counts what the recording shows twice, and a part that is missing after it', () => {
+  const live = (from) => [0, 1, 2].map((i) => ({ number: from + i, n: 700 + from + i, at: (from + i) * 2, duration: 2, live: true }));
+  const recorded = (number, at) => ({ number, n: null, at, duration: 10, live: true, recorded: true });
+  const viewer = createViewer();
+  viewer.watch(live(0), 0); // up to second 6
+  viewer.watch([recorded(3, -8), recorded(4, 2)], 4); // up to second 12
+  assert.deepEqual([viewer.result.repeated, viewer.result.recorded, viewer.result.skipped], [14, 20, 0]);
+  viewer.watch(live(5).map((one) => ({ ...one, at: one.at + 10 })), 14); // from second 20
+  assert.equal(viewer.result.skipped, 8);
 });
 
 test('the player of the live eval counts no ad twice, and goes by the time when a broadcast starts again', () => {
@@ -101,7 +112,7 @@ test('the player of the live eval counts no ad twice, and goes by the time when 
   viewer.watch([2, 3, 4, 5].map(at), 4); // two ads are still listed
   assert.equal(viewer.result.adPlayed, 0);
   viewer.watch([4, 5, 6, 7].map(at).map((one) => (one.number > 5 ? { ...one, n: one.number - 6 } : one)), 8);
-  assert.deepEqual(viewer.result, { adPlayed: 0, skipped: 0, stalled: 0, broken: null, hole: null });
+  assert.deepEqual(viewer.result, { adPlayed: 0, skipped: 0, repeated: 0, recorded: 0, stalled: 0, broken: null, hole: null });
 });
 
 test('live runs of the same code are judged together, and channel by channel within each run', (t) => {
