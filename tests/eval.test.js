@@ -124,3 +124,11 @@ test('live runs of the same code are judged together, and channel by channel wit
   bad.visits.new = [...visits(80, 4), ...channels.map((c) => visit(c, 30))];
   assert.equal(judged(addRun(folder, bad)).result, 'worse');
 });
+
+// Visit 5409 on a slow network: in 1.2.4, a waiting session that had just been removed was taken for one that is open, and the
+// player got its playlist with the ad in it.
+test('a waiting session that is gone is opened again, and never leaves a playlist unchanged', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  await simulate(ROOT, 5409);
+  assert.equal(warn.mock.callCount(), 0, String(warn.mock.calls[0]?.arguments[1]));
+});

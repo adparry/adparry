@@ -143,6 +143,15 @@ async function main() {
     await seen('with AdParry', false, LONG);
     const bare = await watchingBare;
     check(bare.ads > 0, 'without AdParry, the ads are shown', `${bare.ads} segments`);
+    const tells = () => popup.locator('#reload').isVisible();
+    await tab.bringToFront();
+    await popup.reload();
+    await popup.waitForFunction("document.getElementById('notes').textContent");
+    check(!(await tells()), 'the popup asks for no reload on a tab where AdParry runs');
+    await popup.bringToFront(); // a tab without AdParry, like one from before the installation
+    await popup.reload();
+    await popup.waitForFunction("document.getElementById('notes').textContent");
+    check(await tells(), 'the popup says so on a tab where AdParry does not run');
     const counted = Number(await text('blocked'));
     check(counted >= 1, 'the popup counts the ad break', `${counted} ${await text('unit')}`);
     await popup.locator('#noted summary').click();

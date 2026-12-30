@@ -35,9 +35,15 @@
 | Firefox 140 or newer | [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/adparry-ad-blocker-for-twitch/) |
 | Edge | [Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/ahijmbhajnjhhbibkflohflcnendgham) |
 
+**Twitch already open? Reload the tab after installing**, because AdParry can only start with the page. If you opened that
+stream less than a minute ago, you can still get one ad.
+
+To use it in private windows, open AdParry's details on the extensions page and turn on **Allow in Incognito** (Chrome),
+**Allow in InPrivate** (Edge) or **Run in Private Windows** (Firefox).
+
 Use only one Twitch ad blocker at a time. They all change the same part of the page and get in each other's way.
 
-<details open markdown="1">
+<details markdown="1">
 <summary><b>Install it by hand</b></summary>
 
 1. Download `adparry-<version>.zip` from the [latest release](https://github.com/adparry/adparry/releases/latest) and
@@ -45,9 +51,7 @@ Use only one Twitch ad blocker at a time. They all change the same part of the p
 2. **Chrome, Edge, Brave:** open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and choose the
    folder. **Firefox:** open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on** and choose
    `manifest.json`. Firefox removes it again when you close the browser.
-3. Reload any Twitch tabs that are already open. If you opened that stream less than a minute ago, you can still get one ad.
-4. To use it in private windows, open AdParry's details on the extensions page and turn on **Allow in Incognito** (Chrome),
-   **Allow in InPrivate** (Edge) or **Run in Private Windows** (Firefox).
+3. Reload any Twitch tabs that are already open.
 
 </details>
 

@@ -5,13 +5,29 @@ const byId = (id) => document.getElementById(id);
 const version = chrome.runtime.getManifest().version;
 const browser = describeBrowser(navigator);
 let report = '';
+let storePage = null;
+
+// A tab that was open before AdParry was installed or updated has to be reloaded first. The popup may not see which page a
+// tab shows, but AdParry answers in the tabs where it runs.
+async function isRunning(tab) {
+  try {
+    return (await chrome.tabs.sendMessage(tab.id, 'running?')) === true;
+  } catch {
+    return false;
+  }
+}
 
 async function render() {
   const { enabled, blocked } = await chrome.storage.local.get({ enabled: true, blocked: 0 });
   byId('enabled').checked = enabled;
   byId('state').textContent = enabled ? 'On' : 'Off: Twitch plays its ads';
   byId('blocked').textContent = blocked.toLocaleString();
+  storePage = ratePage(chrome.runtime.id, blocked);
+  byId('rate').hidden = !storePage;
   byId('unit').textContent = blocked === 1 ? 'ad break blocked' : 'ad breaks blocked';
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  byId('reload').hidden = !enabled || (await isRunning(tab));
+  byId('private').hidden = !tab?.incognito;
   const { notes } = await chrome.storage.session.get({ notes: [] });
   report = formatReport(notes, { version, browser: await browser, offset: -new Date().getTimezoneOffset() });
   byId('notes').textContent = report;
@@ -35,6 +51,10 @@ byId('report').addEventListener('click', async () => {
     }
   }
   await chrome.tabs.create({ url: FORM });
+  window.close();
+});
+byId('rate').addEventListener('click', async () => {
+  await chrome.tabs.create({ url: storePage });
   window.close();
 });
 byId('forget').addEventListener('click', () => chrome.storage.session.remove('notes'));

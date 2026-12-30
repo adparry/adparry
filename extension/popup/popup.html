@@ -10,16 +10,18 @@
       <span>
         <strong>Block ads</strong>
         <small id="state"></small>
+        <small id="reload" hidden>Not running in this tab. If this is Twitch, reload the page.</small>
       </span>
       <input id="enabled" type="checkbox" role="switch" />
     </label>
-    <p class="count"><output id="blocked">0</output> <span id="unit">ad breaks blocked</span></p>
+    <p class="count"><output id="blocked">0</output> <span id="unit">ad breaks blocked</span> <button id="rate" type="button" hidden>Rate AdParry</button></p>
     <footer>
       <button id="report" type="button">Report an ad</button>
       <span id="version"></span>
     </footer>
     <section class="report">
       <p id="hint">Copies AdParry's notes on the last ad breaks and opens the report form on GitHub. Paste them there.</p>
+      <p id="private" hidden>AdParry keeps no notes from private windows. If you can, watch the stream in a normal window and report the ad from there.</p>
       <details id="noted">
         <summary>See the notes</summary>
         <pre id="notes"></pre>
@@ -27,6 +29,7 @@
       </details>
     </section>
     <script src="report.js"></script>
+    <script src="rate.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

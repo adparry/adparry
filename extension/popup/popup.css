@@ -22,9 +22,11 @@ input:focus-visible { outline: 2px solid var(--on); outline-offset: 2px; }
 footer { display: flex; gap: 16px; padding: 10px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 footer a { color: inherit; }
 footer a:hover, footer a:focus-visible { color: var(--text); }
+#rate { display: block; margin-top: 4px; }
+[hidden], #rate[hidden] { display: none; }
 #version { margin-left: auto; }
-footer button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
-footer button:hover, footer button:focus-visible { color: var(--text); }
+footer button, #rate { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+footer button:hover, footer button:focus-visible, #rate:hover, #rate:focus-visible { color: var(--text); }
 .report { padding: 0 16px 12px; color: var(--muted); font-size: 12px; }
 .report p { margin: 0 0 6px; }
 .report summary { cursor: pointer; }

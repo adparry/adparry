@@ -1,6 +1,6 @@
 # Privacy policy
 
-_Last changed: 23 December 2026_
+_Last changed: 30 December 2026_
 
 **AdParry does not collect or share any personal data.** It has no server, no analytics and no advertising, and
 nobody receives anything about you through it, including its makers.
@@ -44,6 +44,9 @@ What Twitch does with the data it receives is described in
 
 The popup's **Report an ad** button opens AdParry's report form on GitHub. It opens only if you click it, and then
 [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) applies.
+
+After 10 blocked ad breaks, the popup also shows **Rate AdParry**, which opens AdParry's page in the store you installed it from.
+It too opens only if you click it, and then that store's privacy policy applies. AdParry sends nothing along.
 
 ## Changes and questions
 

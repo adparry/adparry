@@ -225,7 +225,7 @@ test('leaves the ad as soon as a session without it turns up', async () => {
     backupAds: { ps4: until(5017), ps5: MID_ROLL, embed: MID_ROLL, popout: MID_ROLL, android: MID_ROLL },
   });
   assert.ok(adsPlayed > 0 && adsPlayed < 16, `${adsPlayed} ad segments`);
-  assert.equal(state.blocked, 1);
+  assert.equal(state.blocked, 0, 'a break that was seen in part does not count');
   assert.equal(viewer.played.at(-1).n, 5061);
 });
 
@@ -245,7 +245,8 @@ test('a short hiccup of the backup does not bring the ad up', async () => {
 });
 
 test('shows the rest of the ad, and recovers, when the backup is lost for good', async () => {
-  const { adsPlayed, viewer } = await watch({ ads: MID_ROLL, down: (url, { head }) => !url.includes('/own/') && head >= 5015 });
+  const { adsPlayed, viewer, state } = await watch({ ads: MID_ROLL, down: (url, { head }) => !url.includes('/own/') && head >= 5015 });
+  assert.equal(state.blocked, 0, 'a break that was seen in part does not count');
   assert.ok(adsPlayed > 0 && adsPlayed < 16, `${adsPlayed} ad segments`);
   assert.equal(viewer.played.at(-1).n, 5061);
 });
@@ -526,7 +527,7 @@ test('the notes end a break whose player Twitch closed, and name the kind of pla
 // Reported on 17 Dec 2026: Twitch opened a picture-by-picture player of the channel, then a break began in the site player
 // that reached both waiting sessions after a few seconds and every new one. Only the picture-by-picture player was without it.
 // `sameWorker: false` puts the two players in two workers of the page, linked as main-world.js links them.
-async function twoPlayers({ sameWorker = true, ads = [[5010, 5040]], pbypAds = [], polls = 45 } = {}) {
+async function twoPlayers({ sameWorker = true, ads = [[5010, 5040]], pbypAds = [], polls = 50 } = {}) {
   const state = { head: 5000, clock: 0, opened: {}, blocked: 0, notes: [] };
   const token = (kind) => encodeURIComponent(JSON.stringify({ player_type: kind }));
   const fetch = async (input, init = {}) => {
@@ -588,7 +589,7 @@ test('a waiting session that comes out of the break before the player is used as
   const { state, adsPlayed } = await watch({ ads: long, backupAds: { 'ps4-1': [[5010, 5026]], 'ps4-2': long, ps4: long, ps5: long, embed: long, popout: long, android: long } });
   // ps4-1 has 2 live segments again at 5027, while the player's own ad goes on to 5039.
   assert.ok(adsPlayed > 0 && adsPlayed <= 18, `${adsPlayed} ad segments`);
-  assert.equal(state.blocked, 1);
+  assert.equal(state.blocked, 0, 'a break that was seen in part does not count');
 });
 
 test('a waiting session is saved even while it has an ad', async () => {
