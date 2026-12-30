@@ -77,7 +77,7 @@ async function watch(login, turn, until) {
 
 (async () => {
   const { withAds, without } = await findChannels();
-  const channels = withAds.flatMap((login, i) => (without[i] ? [login, without[i]] : [login]));
+  const channels = [...withAds, ...without].flatMap((_, i) => [withAds[i], without[i]].filter(Boolean));
   console.log(`${withAds.length} of ${withAds.length + without.length} channels start with an ad now; watching ${CHANNELS} at a time for ${MINUTES} minutes`);
   await sleep(values.out ? 0 : 80_000); // a new session shares the break of one that was opened within the last minute
   const until = Date.now() + MINUTES * 60_000;
