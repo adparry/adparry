@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Grene98 and AdParry contributors
 // Records real ad breaks, so that any version of AdParry can be sent through them later, in seconds: see replay.js.
 //   npm run eval:record                about 15 minutes, on a computer that reaches Twitch
-// Options: --minutes <number>, --channels <number>, --out <folder>
+// Options: --minutes <number>, --channels <number>, --out <folder>, --check: also watches the same channels with AdParry itself,
+//   and says whether a replay of each break shows an ad when AdParry really did
 // It watches channels as AdParry does: two PS4 sessions are read before the player's own. When a break begins, it also opens
 // one new session of every kind, and reads all of them every two seconds until the break is over.
 // A recording holds no address, no token and no name of a channel. It downloads no video and no ads.
@@ -113,7 +114,7 @@ async function watch(login, { until, onlyStart = false, busy, save }) {
       recording.after = listsAd(text) ? 0 : recording.after + 1;
       if (recording.after >= AFTER_POLLS || now - recording.began > LONGEST_MS) {
         busy.delete(login);
-        save({ kind: recording.kind, sessions: [own, ...waiting, ...extra] });
+        save(login, recording.began, { kind: recording.kind, sessions: [own, ...waiting, ...extra] });
         for (const session of [own, ...waiting]) session.readings = session.readings.slice(-1);
         [recording, extra] = [null, []];
       }
@@ -149,15 +150,36 @@ function loadRecordings(folders) {
   });
 }
 
-async function record({ minutes, channels, out, log }) {
+// Compares what AdParry really did in each recorded break with what a replay says.
+async function compare(made, real, log) {
+  const { replay } = require('./replay.js');
+  let same = 0;
+  let count = 0;
+  for (const { login, began, ended, recording } of made) {
+    const visit = await real.get(login);
+    const breaks = visit?.failed ? [] : (visit?.breaks.filter(({ at }) => at > began - 30_000 && at < ended) ?? []);
+    if (!breaks.length) continue; // AdParry was not watching then
+    const replayed = await replay(root, { name: '', ...recording });
+    const really = breaks.reduce((sum, { adPlayed }) => sum + adPlayed, 0);
+    count += 1;
+    if (!replayed.unknown && really > 0 === replayed.adPlayed > 0) same += 1;
+    log(`seconds of ads shown: really ${Math.round(really)}, in the replay ${replayed.unknown ?? Math.round(replayed.adPlayed)}, of ${Math.round(replayed.adOffered)}`);
+  }
+  log(`a replay agrees with what really happened in ${same} of ${count} breaks in the middle of a stream`);
+}
+
+async function record({ minutes, channels, out, check, log }) {
   const until = Date.now() + minutes * 60_000;
   const { withAds, without } = await findChannels();
   log(`${withAds.length} of ${withAds.length + without.length} channels start with an ad now`);
   const counts = { start: 0, middle: 0 };
   const busy = new Set(); // in the middle of a stream
-  const save = (recording) => {
+  const made = []; // for `check`
+  const save = (login, began, sessions) => {
+    const recording = pack(sessions);
+    if (recording.kind === 'middle') made.push({ login, began, ended: Date.now(), recording });
     counts[recording.kind] += 1;
-    log(`${new Date().toISOString().slice(11, 19)} ${saveRecording(out, pack(recording))}: ${counts.start} at the start of a stream and ${counts.middle} in the middle so far`);
+    log(`${new Date().toISOString().slice(11, 19)} ${saveRecording(out, recording)}: ${counts.start} at the start of a stream and ${counts.middle} in the middle so far`);
   };
   const quietly = (login, options) => watch(login, { save, ...options }).catch((error) => log(`a channel was left: ${String(error?.message ?? error).replace(/\S*:\/\/\S*/g, 'an address').slice(0, 60)}`)).finally(() => options.busy.delete(login));
   const middle = without.slice(0, channels).map(async (login, i) => {
@@ -170,7 +192,13 @@ async function record({ minutes, channels, out, log }) {
     await sleep(REST_MS + seat * 1000);
     while (queue.length && Date.now() < until - 60_000) await quietly(queue.shift(), { until, onlyStart: true, busy: new Set() });
   });
-  await Promise.all([...middle, ...start]);
+  const real = new Map();
+  if (check) {
+    const { visit } = require('./live.js');
+    without.slice(0, channels).forEach((login, i) => real.set(login, sleep(2000 + i * 700).then(() => visit(root, { channel: login, middle: true, watch: minutes * 60_000 - 10_000 }))));
+  }
+  await Promise.all([...middle, ...start, ...real.values()]);
+  if (check) await compare(made, real, log);
   return counts;
 }
 
@@ -178,9 +206,9 @@ module.exports = { record, clean, pack, saveRecording, loadRecordings, isInAd };
 
 if (require.main === module) {
   const option = { type: 'string' };
-  const { values } = parseArgs({ options: { minutes: option, channels: option, out: option } });
+  const { values } = parseArgs({ options: { minutes: option, channels: option, out: option, check: { type: 'boolean' } } });
   const out = values.out ?? path.join(root, 'dist', 'recordings');
-  record({ minutes: Number(values.minutes ?? 15), channels: Number(values.channels ?? 20), out, log: console.log }).then(({ start, middle }) => {
+  record({ minutes: Number(values.minutes ?? 15), channels: Number(values.channels ?? 20), out, check: values.check, log: console.log }).then(({ start, middle }) => {
     console.log(`\nRecorded ${start} breaks at the start of a stream and ${middle} in the middle, in ${out}`);
     process.exitCode = start + middle ? 0 : 2;
   });
