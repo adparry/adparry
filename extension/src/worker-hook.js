@@ -129,15 +129,22 @@ function createWorkerHook(options) {
         return null;
       }
       const response = await request(variant.url);
-      if (!response.ok) throw new Error(`playlist answered ${response.status}`);
+      if (!response.ok) {
+        const isGone = response.status >= 400 && response.status < 500;
+        throw Object.assign(new Error(`playlist answered ${response.status}`), { isGone });
+      }
       const model = tools.parseMedia(await response.text(), type.name);
       const from = tools.liveTailStart(model);
       const usable = isUsable(player, model, from);
       tell(usable ? 'no ad' : model.segments.length ? 'ad' : 'empty');
       return usable ? { type, model, from } : null;
     } catch (error) {
-      player.sessions.delete(type);
-      if (openedEarlier) return readSession(player, type, wanted, tell); // it may have expired: try once with a new one
+      // A session that Twitch no longer knows is opened again, once. After a dropped connection it is kept: it was read
+      // before the break, and a new one would get the ad.
+      if (error?.isGone) {
+        player.sessions.delete(type);
+        if (openedEarlier) return readSession(player, type, wanted, tell);
+      }
       tell(describe(error));
       return null;
     }
@@ -527,6 +534,9 @@ function createWorkerHook(options) {
     const playlist = playlists.get(url);
     const { player, ready } = channel ? startPlayer(url, channel) : {};
     const firstRead = ready && atMost(FIRST_READ_MS, ready); // at the same time as the request itself
+    // After a sleep, Twitch takes the player for a new viewer: the waiting sessions have to be read first once more.
+    const owner = playlist?.player;
+    if (owner && enabled && !owner.adBreak && now() - owner.lastKeptAt > SAVED_MS) await atMost(FIRST_READ_MS, keepReading(owner));
     const response = await fetch(input, init);
     if (!channel && !notedOddStream && /^https:\/\/usher\.ttvnw\.net\/(?!vod\/)/.test(url)) {
       // A live stream that AdParry cannot read: its ads would play.

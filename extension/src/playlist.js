@@ -6,6 +6,7 @@ function createPlaylistTools() {
   'use strict';
   const JOIN_SEGMENTS = 3; // how much to keep when joining a stream at a point the player has never seen
   const REMEMBERED = 200;
+  const RESTART_MS = 30_000; // how far apart in time one number can be before it is one of a new broadcast
   const AD_RANGE = /CLASS="twitch-(?:stitched-ad|ad-)|X-TV-TWITCH-STREAM-SOURCE="(?!live")/;
 
   function attribute(line, name) {
@@ -49,7 +50,7 @@ function createPlaylistTools() {
   // `source` names the session, because segments without a broadcast number only have a place within their own session.
   function parseMedia(text, source = 'own') {
     // `announced` are the segments Twitch lists ahead of time (prefetch); `tail` is every line after the last segment.
-    const model = { text, header: [], ranges: [], segments: [], announced: [], tail: [], mediaSeq: 0, elapsed: null };
+    const model = { text, source, header: [], ranges: [], segments: [], announced: [], tail: [], mediaSeq: 0, elapsed: null };
     const nextKey = () =>
       seq === null ? `${source}:${model.mediaSeq + model.segments.length + model.announced.length}` : `live:${seq}`;
     let pending = []; // lines that belong to the next segment
@@ -58,6 +59,7 @@ function createPlaylistTools() {
     let seq = null; // the broadcast's own number for the next segment, the same in every session
     let title = '';
     let duration = 0;
+    let time = NaN; // of the next segment, by the session's own clock
 
     for (const line of text.split(/\r?\n/)) {
       if (!line) continue;
@@ -65,7 +67,7 @@ function createPlaylistTools() {
       if (!line.startsWith('#')) {
         const live = title === 'live';
         if (!live) seq = null;
-        model.segments.push({ key: nextKey(), live, seq, duration, discontinuity, map, lines: [...pending, line] });
+        model.segments.push({ key: nextKey(), time, live, seq, duration, discontinuity, map, lines: [...pending, line] });
         pending = [];
         model.tail = [];
         discontinuity = false;
@@ -74,6 +76,7 @@ function createPlaylistTools() {
         continue;
       }
       if (model.segments.length && !line.startsWith('#EXT-X-DATERANGE:')) model.tail.push(line);
+      if (line.startsWith('#EXT-X-PROGRAM-DATE-TIME:')) time = Date.parse(value);
       if (line.startsWith('#EXT-X-MEDIA-SEQUENCE:')) model.mediaSeq = Number(value);
       else if (line.startsWith('#EXT-X-TWITCH-LIVE-SEQUENCE:')) seq = Number(value);
       else if (line.startsWith('#EXT-X-TWITCH-ELAPSED-SECS:')) model.elapsed = Number(value);
@@ -105,22 +108,42 @@ function createPlaylistTools() {
   // One track per player. It remembers the number each segment was given, so the player sees a single stream
   // whose numbers never go back, whichever session a playlist came from. (Going back freezes Twitch's player.)
   function createTrack() {
-    const served = new Map(); // segment key -> { number, discontinuity }
+    const served = new Map(); // segment key -> { number, discontinuity, time }
     const keyAt = new Map(); // number -> segment key
     let lastStart = -1;
     let next = null; // the number after the newest segment served
 
-    const remember = (key, number, discontinuity) => {
-      if (served.has(key)) return;
-      served.set(key, { number, discontinuity });
+    const remember = (key, number, discontinuity, time = NaN) => {
+      const known = served.get(key);
+      if (known) {
+        if (Number.isNaN(known.time)) known.time = time;
+        return;
+      }
+      served.set(key, { number, discontinuity, time });
       keyAt.set(number, key);
     };
+
+    // When the streamer's broadcast starts again, so do its numbers, at 0. If the old ones are still remembered, the new
+    // segments look like old ones and the player would get nothing new. Only the time tells them apart, and only within
+    // one session: the clocks of two sessions drift apart with every ad.
+    const isOther = ({ key, time }) => Math.abs(served.get(key)?.time - time) > RESTART_MS;
+    function forgetOldBroadcast(segments) {
+      if (!segments.some(isOther)) return;
+      const listed = new Set(segments.filter((segment) => !isOther(segment)).map(({ key }) => key));
+      for (const [key, { number }] of served) {
+        if (listed.has(key)) continue;
+        served.delete(key);
+        keyAt.delete(number);
+      }
+    }
 
     // Returns the playlist text for the player, or null if this playlist is too old to be of use. With `hideAds`, a
     // playlist of live segments also loses the first signs of the ad that comes after them.
     return function serve(model, from = 0, hideAds = false) {
       let segments = model.segments.slice(from);
       if (!segments.length) return null;
+      const ownTime = (segment) => (model.source === 'own' ? segment.time : NaN);
+      if (model.source === 'own') forgetOldBroadcast(segments);
 
       // Line up with what the player has, going by the newest segment it knows.
       const known = segments.findLastIndex(({ key }) => served.has(key));
@@ -148,7 +171,7 @@ function createPlaylistTools() {
 
       const isFirst = next === null;
       segments = segments.map((segment, i) => {
-        remember(segment.key, start + i, i > 0 || isFirst ? segment.discontinuity : jump);
+        remember(segment.key, start + i, i > 0 || isFirst ? segment.discontinuity : jump, ownTime(segment));
         return { ...segment, discontinuity: served.get(segment.key).discontinuity };
       });
       // The player loads announced segments right away, so their numbers are taken too. An ad is announced behind a
