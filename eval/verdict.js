@@ -41,6 +41,20 @@ function median(list) {
 }
 const share = (hits, n) => `${hits} of ${n}${n ? ` (${Math.round((100 * hits) / n)}%)` : ''}`;
 
+// Both versions watched the same channels at the same time, in each run. A long visit can meet several breaks, and each of
+// them counts: before 30 Dec 2026 a channel counted once, so 20 channels could hardly give the 17 that are needed.
+const MATCH_MS = 60_000; // both versions see a break begin within this time
+const breaksOf = (visits) => visits.flatMap(({ breaks, ...visit }) => (breaks ? breaks.map((one) => ({ ...visit, ...one })) : [visit])).filter(hasBreak);
+function pairBreaks(oldVisits, newVisits) {
+  const left = breaksOf(newVisits);
+  const pairs = [];
+  for (const one of breaksOf(oldVisits)) {
+    const i = left.findIndex((other) => other.run === one.run && other.channel === one.channel && !(Math.abs(other.at - one.at) > MATCH_MS));
+    if (i >= 0) pairs.push([one, left.splice(i, 1)[0]]);
+  }
+  return pairs;
+}
+
 // A visit: { adOffered, adPlayed, skipped, stalled } in seconds, `start` in ms, `requests`, and `broken` with a reason if
 // the playlists would have frozen Twitch's player.
 const hasBreak = ({ adOffered }) => adOffered > 0;
@@ -54,12 +68,12 @@ const PROBLEMS = {
 };
 
 function summarize(visits) {
-  const rate = ({ among, is }) => ({ hits: visits.filter((visit) => among(visit) && is(visit)).length, n: visits.filter(among).length });
+  const rate = ({ among, is }, list = visits) => ({ hits: list.filter((visit) => among(visit) && is(visit)).length, n: list.filter(among).length });
   const start = (byClick) => median(visits.filter((visit) => visit.byClick === byClick).map((visit) => visit.start));
   return {
     visits: visits.length,
     shown: rate(PROBLEMS.shown),
-    shownInMiddle: rate(PROBLEMS.shownInMiddle),
+    shownInMiddle: rate(PROBLEMS.shownInMiddle, breaksOf(visits)),
     late: rate(PROBLEMS.late),
     disturbed: rate(PROBLEMS.disturbed),
     adOffered: sum(visits, 'adOffered'),
@@ -87,12 +101,7 @@ function judge(oldVisits, newVisits, { inPairs = false, isLive = false, control 
     if (key === 'shownInMiddle' && !isLive) continue;
     let pairs = null;
     if (inPairs) pairs = oldVisits.map((visit, i) => [visit, newVisits[i]]).filter(([visit]) => among(visit));
-    // Both versions watched the same channels at the same time, in each run.
-    if (key === 'shownInMiddle') {
-      const place = ({ run, channel }) => `${run} ${channel}`;
-      const others = new Map(newVisits.filter(among).map((visit) => [place(visit), visit]));
-      pairs = oldVisits.filter((visit) => among(visit) && others.has(place(visit))).map((visit) => [visit, others.get(place(visit))]);
-    }
+    if (key === 'shownInMiddle') pairs = pairBreaks(oldVisits.filter(among), newVisits.filter(among));
     const [atLeast, atMost] = pairs ? increaseInPairs(pairs.map((pair) => pair.map(is))) : increase(old[key], now[key]);
     const points = (x) => `${x > 0 ? '+' : ''}${Math.round(100 * x)}`;
     if (atLeast > 0) say('worse', `more ${what}: between ${points(atLeast)} and ${points(atMost)} percentage points`);
@@ -110,11 +119,30 @@ function judge(oldVisits, newVisits, { inPairs = false, isLive = false, control 
     row('visits with a second stream read too late', (v) => share(v.late.hits, v.late.n)),
     row('visits with a pause or a hole', (v) => share(v.disturbed.hits, v.disturbed.n)),
     row('playlists that freeze the player', (v) => v.broken.length),
-    row('wait for the stream after a click (median)', (v) => `${Math.round(v.startAfterClick)} ms`),
+    ...(oldVisits.some(({ byClick }) => byClick) ? [row('wait for the stream after a click (median)', (v) => `${Math.round(v.startAfterClick)} ms`)] : []),
     row('wait for the stream on a new page (median)', (v) => `${Math.round(v.startOnNewPage)} ms`),
     row('extra requests per visit', (v) => v.requests.toFixed(1)),
   ];
   return { result, reasons, table };
 }
 
-module.exports = { judge, increase, increaseInPairs };
+// For the check of one minute: is something clearly wrong today? On 30 Dec 2026 an ad was shown in 3 of 286 breaks at the
+// start of a stream, so two in one minute are no accident. One may be: then it takes another minute.
+const FEW = 8; // with this many breaks, a version that lets 3 in 10 through is noticed 94 times in 100
+function judgeQuick(visits, control) {
+  const count = (key) => visits.filter((visit) => PROBLEMS[key].among(visit) && PROBLEMS[key].is(visit)).length;
+  const broken = visits.filter((visit) => visit.broken);
+  const breaks = visits.filter(hasBreak).length;
+  const bad = [];
+  const unsure = [];
+  if (broken.length) bad.push(`playlists that freeze the player: ${broken.length}, such as "${broken[0].broken}"`);
+  if (count('shown') > 1) bad.push(`an ad was shown in ${count('shown')} of ${breaks} breaks`);
+  else if (count('shown')) unsure.push(`an ad was shown in 1 of ${breaks} breaks: run it again`);
+  if (count('late') > visits.length / 5) bad.push(`a second stream was read too late in ${count('late')} of ${visits.length} visits`);
+  if (count('disturbed') > 2) bad.push(`a pause or a hole in ${count('disturbed')} of ${visits.length} visits`);
+  if (breaks < FEW) unsure.push(`only ${breaks} breaks, ${FEW} are needed`);
+  if (!control.some(({ adPlayed }) => adPlayed > 0)) unsure.push('no ad was seen without AdParry either, so the measuring may be wrong');
+  return { result: bad.length ? 'worse' : unsure.length ? 'unsure' : 'ok', reasons: [...bad, ...unsure], breaks, shown: count('shown') };
+}
+
+module.exports = { judge, judgeQuick, increase, increaseInPairs };
