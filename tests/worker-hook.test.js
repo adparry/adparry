@@ -254,8 +254,9 @@ for (const fmp4 of [false, true]) {
 
 // Measured on 30 Dec 2026: a player that is given pieces of 10 seconds asks for its playlist about every 10 seconds.
 test('a player that asks every 10 seconds while the recording plays comes back to the live stream', async () => {
-  const ads = [[5030, 5075]];
-  for (const behind of [0, 4, 10, 14]) {
+  // The recording can also be a little ahead, and then a new piece can be there each time that the player asks.
+  for (const [behind, later] of [-3, 0, 4, 10, 14].flatMap((one) => [0, 1, 2, 3, 4].map((later) => [one, later]))) {
+    const ads = [[5030 + later, 5075 + later]];
     for (const wait of [4, 5, 6]) {
       const step = (text) => (/recording-/.test(text) && !/\/live-/.test(text) ? wait : 1);
       const { viewer, adsPlayed } = await watch({ ads, backupAds: EVERYWHERE(ads), recorded: { behind }, step, polls: 90 });

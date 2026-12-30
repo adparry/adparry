@@ -327,7 +327,7 @@ function createWorkerHook(options) {
         const master = await request(url.href);
         // 403: only for subscribers. That is the streamer's choice.
         if (!master.ok) return { problem: `answered ${master.status}` };
-        return { variants: tools.parseMaster(await master.text()), first: null, model: null, readAt: -Infinity, grewAt: now() };
+        return { variants: tools.parseMaster(await master.text()), first: null, given: 0, model: null, readAt: -Infinity, grewAt: now() };
       } catch (error) {
         return { problem: describe(error) };
       }
@@ -380,24 +380,34 @@ function createWorkerHook(options) {
       noteChange(player, 'recording', `recording: ${recording.problem}`);
       return null;
     }
+    if (!atOnce) recording.given = recording.model.segments.length;
     return tools.recordingAsLive(recording.model, recording.first, livePoint);
   }
 
   // The player's own stream is back: goes on from the recording to that. The recording is read once more, because the player
-  // may ask only every 10 seconds, and the live playlist does not reach back that far. Returns null while the recording is ahead.
+  // may ask only every 10 seconds, and the live playlist may begin after what it has. A new piece is only used to fill such
+  // a hole: a new one can be there each time the player asks, and with it the recording would stay ahead of the live stream
+  // for good (seen on 30 Dec 2026). Returns null if the recording has to go on for a while.
   async function leaveRecording(player, variant, own, from) {
+    const recording = await player.recording;
+    const given = recording.given - recording.first; // what the player has already
     const newest = await readRecording(player, variant, true);
-    const live = own.segments.slice(from);
     if (!newest) return { model: own, from }; // it is gone: a part may be missing
+    const live = own.segments.slice(from);
     const livePoint = livePoints.get(player.channel);
-    const { end } = (await player.recording).model;
-    const isNew = ({ seq }) => seq === null || livePoint.at + (seq - livePoint.seq) * livePoint.duration >= end - livePoint.duration / 2;
-    const next = live.findIndex(isNew);
-    if (next < 0) return null;
-    // The stream comes back right after the ad, at a place that the recording has yet to reach.
-    const missing = livePoint.at + ((live[next].seq ?? livePoint.seq) - livePoint.seq) * livePoint.duration - end;
-    if (from > 0 && next === 0 && live[next].seq !== null && missing > livePoint.duration / 2) return null;
-    const segments = [...newest.segments, { ...live[next], discontinuity: true }, ...live.slice(next + 1)];
+    const half = livePoint.duration / 2;
+    const startOf = ({ seq }) => (seq === null ? Infinity : livePoint.at + (seq - livePoint.seq) * livePoint.duration);
+    let best = null;
+    for (let count = given; count <= newest.segments.length; count++) {
+      const { at, duration } = recording.model.segments[recording.first + count - 1];
+      const next = live.findIndex((segment) => startOf(segment) >= at + duration - half);
+      if (next < 0) break;
+      best = { count, next, hole: next === 0 && startOf(live[0]) > at + duration + half };
+      if (!best.hole) break;
+    }
+    // Right after the ad, the recording gets to where the stream comes back within seconds. Later on, the hole only grows.
+    if (!best || (best.hole && from > 0 && startOf(live[0]) < Infinity)) return null;
+    const segments = [...newest.segments.slice(0, best.count), { ...live[best.next], discontinuity: true }, ...live.slice(best.next + 1)];
     return { model: { ...newest, segments, announced: own.announced, tail: own.tail }, from: 0 };
   }
 
