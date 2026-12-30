@@ -140,6 +140,7 @@ async function visit(version, { channel, from, watch = WATCH_MS, middle = false,
     }
     before = counted;
     if (current && !ownHasAd) {
+      current.isOver = true;
       current = null;
       onBreak();
     }

@@ -158,7 +158,7 @@ async function compare(made, real, log) {
   for (const { login, began, ended, recording } of made) {
     const visit = await real.get(login);
     const breaks = visit?.failed ? [] : (visit?.breaks.filter(({ at }) => at > began - 30_000 && at < ended) ?? []);
-    if (!breaks.length) continue; // AdParry was not watching then
+    if (!breaks.length || !breaks.every(({ isOver }) => isOver)) continue; // AdParry did not watch all of it
     const replayed = await replay(root, { name: '', ...recording });
     const really = breaks.reduce((sum, { adPlayed }) => sum + adPlayed, 0);
     count += 1;
