@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Grene98 and AdParry contributors
 // Measures ad breaks that reach every session: which sessions get the ad, and how long after they are first read in the break.
-//   node eval/leaks.js [--minutes 120] [--channels 4] [--out dist/leaks] [--first name,name]
-// Per channel: the player's own session, two waiting ones, and six that nobody reads in the break until 15 to 120 seconds
+//   node eval/leaks.js [--minutes 90] [--channels 12] [--out dist/leaks] [--first name,name]
+// Per channel: the player's own session, two waiting ones, and three that nobody reads in the break until 30 to 120 seconds
 // into it. In the first few breaks that reach a waiting session, one new session of many kinds is opened as well, and three
 // more questions are asked: does every picture size of one session get the ad at the same time, is a new session under the
 // viewer's own ids treated as one that has had its ad, and does a playlist with an ad still announce live video?
@@ -16,13 +16,15 @@ const { findChannels, readPlaylist } = require('./live.js');
 
 const option = { type: 'string' };
 const { values } = parseArgs({ options: { minutes: option, channels: option, out: option, first: option } });
-const MINUTES = Number(values.minutes ?? 120);
-const CHANNELS = Number(values.channels ?? 4);
+const MINUTES = Number(values.minutes ?? 90);
+const CHANNELS = Number(values.channels ?? 12);
 const OUT = values.out ?? path.join(__dirname, '../dist/leaks');
 const CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko'; // Twitch's public website id
 const POLL_MS = 2000;
+const QUIET_POLL_MS = 4000; // while there is no break
+const PATIENCE_MS = 20 * 60_000; // then another channel gets the place
 const IDLE_MS = 30_000;
-const STAGES = [15, 30, 45, 60, 90, 120]; // seconds into the break
+const STAGES = [30, 60, 120]; // seconds into the break
 const WIDE = 4; // leaks in which many kinds are opened
 const tools = createPlaylistTools();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -166,8 +168,10 @@ async function watch(login, until) {
   let idleAt = Date.now();
   let was = true; // a break that runs already does not count
   let failures = 0;
+  let quietSince = Date.now();
   while (Date.now() < until || since) {
-    const next = Date.now() + POLL_MS;
+    if (!since && Date.now() - quietSince > PATIENCE_MS) return;
+    const next = Date.now() + (since ? POLL_MS : QUIET_POLL_MS);
     const zero = since?.zero ?? Date.now();
     const seen = await read(own, zero);
     failures = seen ? 0 : failures + 1;
@@ -214,6 +218,7 @@ async function watch(login, until) {
         }
         for (const one of [own, ...waiting, ...idle, cold]) one.states = [];
         since = null;
+        quietSince = Date.now();
         idleAt = Date.now();
       }
     } else if (Date.now() - idleAt > IDLE_MS) {
