@@ -7,9 +7,11 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { addRun } = require('../eval/runs.js');
-const { judge } = require('../eval/verdict.js');
+const { judge, judgeQuick } = require('../eval/verdict.js');
 const { simulate } = require('../eval/simulated.js');
 const { createViewer, readPlaylist } = require('../eval/live.js');
+const { clean, loadRecordings, pack, saveRecording } = require('../eval/record.js');
+const { replay, replayAll } = require('../eval/replay.js');
 const { media } = require('./fake-twitch.js');
 
 const ROOT = path.join(__dirname, '..');
@@ -38,7 +40,7 @@ test('live, ads in the middle of a stream count too, and so does a check that ad
 });
 
 // The files of this folder with one thing changed, as another version.
-async function compare(t, before, after, count = 80) {
+function changed(t, before, after) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'adparry-eval-'));
   t.after(() => fs.rmSync(folder, { recursive: true }));
   fs.cpSync(path.join(ROOT, 'extension/src'), path.join(folder, 'extension/src'), { recursive: true });
@@ -46,6 +48,11 @@ async function compare(t, before, after, count = 80) {
   const source = fs.readFileSync(file, 'utf8');
   assert.ok(source.includes(before), 'the line that this test breaks is gone');
   fs.writeFileSync(file, source.replace(before, after));
+  return folder;
+}
+
+async function compare(t, before, after, count = 80) {
+  const folder = changed(t, before, after);
   const [old, now] = [[], []];
   for (let number = 1; number <= count; number++) {
     old.push(await simulate(ROOT, number));
@@ -142,4 +149,84 @@ test('a waiting session that is gone is opened again, and never leaves a playlis
   const warn = t.mock.method(console, 'warn', () => {});
   await simulate(ROOT, 5409);
   assert.equal(warn.mock.callCount(), 0, String(warn.mock.calls[0]?.arguments[1]));
+});
+
+test('in the middle of a stream every break counts, and is compared with the same one of the other version', () => {
+  const long = (channel, shown) => ({ ...visits(1, 0)[0], channel, middle: true, breaks: [0, 1, 2].map((i) => ({ at: i * 600_000, adOffered: 30, adPlayed: i < shown ? 10 : 0 })) });
+  const seen = visits(5, 5);
+  const all = (shown) => [...visits(80, 0), ...Array.from({ length: 7 }, (_, i) => long(`long${i}`, shown))];
+  const { result, table } = judge(all(0), all(0), { isLive: true, control: seen });
+  assert.equal(result, 'ok', '21 breaks on 7 channels');
+  assert.equal(table.find((row) => row[''].startsWith('the same in the middle')).new, '0 of 21 (0%)');
+  assert.equal(judge(all(0), all(2), { isLive: true, control: seen }).result, 'worse');
+});
+
+test('the check of one minute notices ads, and does not pass without enough of them', () => {
+  const control = visits(5, 5);
+  assert.equal(judgeQuick(visits(20, 0), control).result, 'ok');
+  assert.equal(judgeQuick(visits(20, 1), control).result, 'unsure');
+  assert.equal(judgeQuick(visits(20, 5), control).result, 'worse');
+  assert.equal(judgeQuick(visits(20, 0, { broken: 'sequence went back' }), control).result, 'worse');
+  assert.equal(judgeQuick(visits(20, 0, { ready: 1 }), control).result, 'worse');
+  assert.equal(judgeQuick(visits(20, 0), visits(5, 0)).result, 'unsure');
+  assert.equal(judgeQuick(visits(5, 0), control).result, 'unsure');
+});
+
+// A recording of a break as record.js makes it. `ads` says from which to which reading each role has the ad.
+function recorded({ kind = 'middle', ads = {} } = {}) {
+  const breakAt = kind === 'middle' ? 15 : 0;
+  const session = (platform, playerType, role) => {
+    const [from, to] = ads[role] ?? [breakAt, breakAt + 15];
+    const joined = role === 'new' ? 5000 + breakAt : 4900;
+    const readings = [];
+    for (let i = role === 'waiting' ? -1 : role === 'new' ? breakAt : 0; i < 60; i++) {
+      readings.push([i * 2000, clean(media({ session: 'secret', head: 5000 + i, joined, ads: to > from ? [[5000 + from, 5000 + to]] : [] }))]);
+    }
+    return { platform, playerType, role, variant: { id: '1080p60', height: 1080, codec: 'h264' }, readings };
+  };
+  const others = [['ps4', 'site'], ['ps5', 'site'], ['web', 'embed'], ['web', 'popout'], ['android', 'autoplay']];
+  return pack({ kind, sessions: [session('web', 'site', 'own'), session('ps4', 'site', 'waiting'), session('ps4', 'site', 'waiting'), ...others.map(([platform, type]) => session(platform, type, 'new'))] });
+}
+
+test('a recorded break is replayed: free waiting sessions block it, and one that reaches every session is shown', async () => {
+  for (const kind of ['start', 'middle']) {
+    const free = recorded({ kind, ads: { waiting: [0, 0] } });
+    const blocked = await replay(ROOT, free);
+    assert.deepEqual([blocked.adOffered, blocked.adPlayed, blocked.skipped, blocked.unknown, blocked.broken, blocked.ready], [30, 0, 0, null, null, 2], kind);
+    assert.equal((await replay('off', free)).adPlayed, 30, kind);
+    assert.deepEqual(await replay(ROOT, free), blocked, 'the same twice');
+  }
+  assert.ok((await replay(ROOT, recorded())).adPlayed > 0);
+});
+
+test('a replay does not guess: a session that was not recorded is told, and not counted', async (t) => {
+  const free = recorded({ ads: { waiting: [0, 0] } });
+  free.sessions = free.sessions.filter(({ role }) => role !== 'waiting');
+  assert.match((await replay(ROOT, free)).unknown, /ps4 site session/);
+  const folder = changed(t, "{ name: 'ps4', playerType: 'site', platform: 'ps4' }", "{ name: 'tv', playerType: 'site', platform: 'tv' }");
+  const { old, unknown } = await replayAll(ROOT, folder, [recorded({ ads: { waiting: [0, 0] } })]);
+  assert.deepEqual([old.length, unknown.length], [0, 1]);
+});
+
+test('a replay notices a version that is worse', async (t) => {
+  const list = Array.from({ length: 20 }, (_, i) => ({ name: `break ${i}`, ...recorded({ kind: i % 2 ? 'start' : 'middle', ads: { waiting: [0, 0] } }) }));
+  const result = async (folder) => {
+    const visits = await replayAll(ROOT, folder, [...list, ...list.map((one) => ({ ...one, name: `${one.name} again` }))]);
+    return judge(visits.old, visits.new, { inPairs: true, isLive: true, control: visits.control }).result;
+  };
+  assert.equal(await result(ROOT), 'ok');
+  assert.equal(await result(changed(t, 'await firstRead;', '')), 'worse');
+  assert.equal(await result(changed(t, 'const inAd = tailStart > 0 && !liveAgain;', 'const inAd = false;')), 'worse');
+});
+
+test('a recording keeps no address, token or name', (t) => {
+  const text = media({ session: 'secret', head: 5010, joined: 4900, ads: [[5000, 5005]], fmp4: true }) + '#EXT-X-NEW-TAG:secret=1\n#EXT-X-DATERANGE:ID="secret",CLASS="twitch-ad-quartile",X-TV-TWITCH-AD-URL="https://secret",DURATION=2.0\n';
+  const cleaned = clean(text);
+  assert.doesNotMatch(cleaned, /secret|cdn\.example|Amazon|\bID=/);
+  const shape = (one) => readPlaylist(one).map(({ number, at, duration, live, n }) => ({ number, at, duration, live, n }));
+  assert.deepEqual(shape(cleaned), shape(text));
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'adparry-recordings-'));
+  t.after(() => fs.rmSync(folder, { recursive: true }));
+  const name = saveRecording(folder, recorded());
+  assert.deepEqual(loadRecordings([folder, path.join(folder, 'none')]), [{ name: name.replace('.json.br', ''), ...recorded() }]);
 });

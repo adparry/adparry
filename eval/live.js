@@ -15,6 +15,8 @@ const RECORDING_POLL_MS = 10_000; // the player asks less often for a playlist w
 const CLICK_MS = 300; // from the click on a channel to the player asking for the stream, measured on 23 Dec 2026
 const START_MS = 90_000; // an ad that begins later than this is one in the middle of the stream
 const WATCH_MS = 45_000; // most ads at the start of a stream last 15 to 30 seconds
+const ENOUGH_START = 40; // breaks per version at the start of a stream, and
+const ENOUGH_MIDDLE = 20; // in the middle of one: more only cost time and load. The verdict needs at least 17
 const REST_MS = 80_000; // a new session shares the break of one that was opened on the channel within the last minute
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const get = (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(8000) });
@@ -25,10 +27,10 @@ async function gql(query, variables = {}) {
 }
 
 // The address that Twitch's player would ask for, for a new viewer who is not logged in.
-async function masterUrl(login) {
+async function masterUrl(login, { platform = 'web', playerType = 'site' } = {}) {
   const data = await gql(
-    'query($login: String!) { streamPlaybackAccessToken(channelName: $login, params: {platform: "web", playerBackend: "mediaplayer", playerType: "site"}) { value signature } }',
-    { login },
+    'query($login: String!, $platform: String!, $playerType: String!) { streamPlaybackAccessToken(channelName: $login, params: {platform: $platform, playerBackend: "mediaplayer", playerType: $playerType}) { value signature } }',
+    { login, platform, playerType },
   );
   const url = new URL(`https://usher.ttvnw.net/api/v2/channel/hls/${login}.m3u8`);
   const options = {
@@ -121,13 +123,33 @@ function createViewer() {
 }
 
 // With `middle`, only what happens after the first 90 seconds counts, and not the rest of a break that is running then.
-async function visit(version, { channel, from, watch = WATCH_MS, middle = false }) {
+// `breaks` then holds each break by itself. The visit ends early once `isEnough` says so, but never in the middle of a break.
+async function visit(version, { channel, from, watch = WATCH_MS, middle = false, isEnough = () => false, onBreak = () => {} }) {
   const result = { channel, middle, byClick: Boolean(from), adOffered: 0, requests: 0, ready: 0, start: NaN, notes: [], failed: null };
   const offered = new Map(); // the ads in the player's own playlist: time -> seconds
   const isRead = new Set(); // the sessions that were read before the player's own
   let ownRead = false;
   let ownHasAd = false;
   const viewer = createViewer();
+  const secondsOffered = () => [...offered.values()].reduce((a, b) => a + b, 0);
+  const breaks = [];
+  let current = null; // the break that is running
+  let before = { offered: 0, played: 0 };
+  function countBreaks() {
+    if (ownHasAd && !current) breaks.push((current = { at: Date.now(), adOffered: 0, adPlayed: 0 }));
+    const one = breaks.at(-1);
+    const counted = { offered: secondsOffered(), played: viewer.result.adPlayed };
+    if (one) {
+      one.adOffered += counted.offered - before.offered;
+      one.adPlayed += counted.played - before.played;
+    }
+    before = counted;
+    if (current && !ownHasAd) {
+      current.isOver = true;
+      current = null;
+      onBreak();
+    }
+  }
   try {
     const twitch = async (input, init) => {
       const byPlayer = init?.credentials !== 'omit';
@@ -163,7 +185,7 @@ async function visit(version, { channel, from, watch = WATCH_MS, middle = false 
     const began = performance.now();
     let starting = middle;
     let next = began;
-    while (performance.now() - began < watch) {
+    while (performance.now() - began < watch && !(isEnough() && !ownHasAd)) {
       if (starting && performance.now() - began > START_MS && !ownHasAd) {
         starting = false;
         offered.clear();
@@ -173,13 +195,15 @@ async function visit(version, { channel, from, watch = WATCH_MS, middle = false 
       if (!reply.ok) throw new Error(`Twitch answered ${reply.status}`);
       const segments = readPlaylist(await reply.text());
       viewer.watch(segments, performance.now() / 1000);
+      if (middle && !starting) countBreaks();
       next += segments.length && segments.every(({ recorded }) => recorded) ? RECORDING_POLL_MS : POLL_MS;
       await sleep(Math.max(0, next - performance.now()));
     }
   } catch (error) {
     result.failed = String(error?.message ?? error);
   }
-  result.adOffered = [...offered.values()].reduce((a, b) => a + b, 0);
+  result.adOffered = secondsOffered();
+  if (middle) result.breaks = breaks;
   return Object.assign(result, viewer.result);
 }
 
@@ -189,19 +213,22 @@ async function inGroups(list, size, run) {
   return results;
 }
 
-// Sorts live channels into those that start with an ad for a new viewer now, and those that do not. Twitch lists at most
-// 30 at a time, so this asks for the largest ones in several languages.
-async function findChannels(languages = ['EN', 'DE', 'FR', 'ES', 'PT', 'IT', 'PL', 'RU']) {
+// Live channels, the largest of each language first. Twitch lists at most 30 at a time, so this asks for several languages.
+async function listChannels(languages = ['EN', 'DE', 'FR', 'ES', 'PT', 'IT', 'PL', 'RU']) {
   const lists = await Promise.all(
     languages.map(async (language) => {
       const { streams } = await gql(`query { streams(first: 30, options: { broadcasterLanguages: [${language}] }) { edges { node { broadcaster { login } } } } }`);
       return streams?.edges.map(({ node }) => node.broadcaster?.login).filter(Boolean) ?? [];
     }),
   );
-  const logins = lists[0].flatMap((_, i) => lists.map((list) => list[i])).filter(Boolean); // the largest of each language first
+  return [...new Set(Array.from({ length: 30 }, (_, i) => lists.map((list) => list[i])).flat().filter(Boolean))];
+}
+
+// Sorts live channels into those that start with an ad for a new viewer now, and those that do not.
+async function findChannels() {
   const withAds = [];
   const without = [];
-  await inGroups([...new Set(logins)], 10, async (login) => {
+  await inGroups(await listChannels(), 10, async (login) => {
     try {
       const playlist = firstPlaylist(await (await get(await masterUrl(login))).text());
       const segments = playlist ? readPlaylist(await (await get(playlist)).text()) : [];
@@ -225,22 +252,28 @@ async function atTheStart(versions, channels, others, { rounds, log }) {
       }),
     );
     visits.push(...done);
-    log(`start of the stream, round ${round + 1} of ${rounds}: ${tellShown(visits)}`);
+    log(`start of the stream, round ${round + 1} of at most ${rounds}: ${tellShown(visits)}`);
+    const count = (which) => visits.filter((one) => one.which === which && !one.failed && one.adOffered > 0).length;
+    if (Math.min(count('old'), count('new')) >= ENOUGH_START) break;
   }
   return visits;
 }
 
 // An ad in the middle of a stream reaches everyone who watches, so both versions watch the same channels at the same time.
+// It ends when enough breaks are over, whatever happened in them: that way, stopping early cannot favour a version.
 async function inTheMiddle(versions, channels, others, { minutes, log }) {
+  const over = channels.map(() => ({ old: 0, new: 0 }));
+  const isEnough = () => over.reduce((sum, one) => sum + Math.min(one.old, one.new), 0) >= ENOUGH_MIDDLE;
+  const began = Date.now();
   const visits = await Promise.all(
     channels.flatMap((channel, i) =>
       ['old', 'new'].map(async (which) => {
         await sleep(i * 700);
-        return { which, ...(await visit(versions[which], { channel, from: others[i % others.length], watch: minutes * 60_000, middle: true })) };
+        return { which, ...(await visit(versions[which], { channel, from: others[i % others.length], watch: minutes * 60_000, middle: true, isEnough, onBreak: () => (over[i][which] += 1) })) };
       }),
     ),
   );
-  log(`middle of the stream, ${minutes} minutes: ${tellShown(visits)}`);
+  log(`middle of the stream, ${Math.round((Date.now() - began) / 60_000)} minutes: ${tellShown(visits)}`);
   const isFine = (one) => !visits.some(({ channel, failed }) => channel === one.channel && failed); // only whole pairs
   return visits.map((one) => ({ ...one, failed: one.failed ?? (isFine(one) ? null : 'the other version failed') }));
 }
@@ -270,4 +303,19 @@ async function live(oldVersion, newVersion, { rounds, channels, minutes, log }) 
   return { old: of('old'), new: of('new'), failed: all.filter(({ failed }) => failed), control };
 }
 
-module.exports = { live, visit, findChannels, readPlaylist, createViewer };
+// One minute: does this version block ads on the real Twitch right now? It compares nothing, eval/replay.js does that.
+// These channels were not opened before, so there is nothing to wait for.
+async function quick(version, { channels, log }) {
+  const logins = (await listChannels()).slice(0, channels + 5);
+  const visits = await Promise.all(
+    logins.map(async (channel, i) => {
+      await sleep(i * 300);
+      return visit(i % 5 === 4 && i < 25 ? 'off' : version, { channel }).then((one) => ({ ...one, isControl: i % 5 === 4 && i < 25 }));
+    }),
+  );
+  const [control, own] = [true, false].map((isControl) => visits.filter((one) => one.isControl === isControl && !one.failed));
+  log(`${visits.filter(({ failed }) => failed).length} of ${visits.length} visits failed`);
+  return { new: own, control, failed: visits.filter(({ failed }) => failed) };
+}
+
+module.exports = { live, quick, visit, findChannels, masterUrl, firstPlaylist, readPlaylist, createViewer };
