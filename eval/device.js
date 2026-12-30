@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Grene98 and AdParry contributors
 // Does it matter for ads whether a session is opened with a device id, as Twitch's own page does it, or without one?
-//   node eval/device.js [--minutes 25] [--channels 14]
-// Reads four sessions side by side on each channel. They are the same but for the id. It downloads no video.
+//   node eval/device.js [--minutes 180] [--channels 14]
+// Reads four sessions side by side on each channel: the player's kind and the kind that AdParry keeps ready, each with and
+// without an id. On most days only the first gets the ads. What counts is a break in which AdParry's kind gets them too:
+// it is told as soon as it happens, so the run can go on until there are enough of those. It downloads no video.
 'use strict';
 const { mkdirSync, appendFileSync } = require('node:fs');
 const path = require('node:path');
@@ -12,7 +14,7 @@ const { open, read, kind } = require('./leaks.js');
 
 const option = { type: 'string' };
 const { values } = parseArgs({ options: { minutes: option, channels: option, out: option } });
-const MINUTES = Number(values.minutes ?? 25);
+const MINUTES = Number(values.minutes ?? 180);
 const CHANNELS = Number(values.channels ?? 14);
 const OUT = values.out ?? path.join(__dirname, '../dist/leaks');
 const POLL_MS = 4000;
@@ -20,12 +22,11 @@ const SAME_BREAK = 60; // seconds between the ads of two sessions
 const START = 90; // an ad that begins earlier is one at the start of the stream
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const id = () => crypto.randomUUID().replaceAll('-', '');
-const shared = id();
 const SORTS = {
   'web, no id': () => kind('web', 'site'),
-  'web, a new id': () => ({ ...kind('web', 'site'), device: id() }),
-  'web, one id for all channels': () => ({ ...kind('web', 'site'), device: shared }),
+  'web, id': () => ({ ...kind('web', 'site'), device: id() }),
   'ps4, no id': () => kind('ps4', 'site'),
+  'ps4, id': () => ({ ...kind('ps4', 'site'), device: id() }),
 };
 const names = Object.keys(SORTS);
 mkdirSync(OUT, { recursive: true });
@@ -47,7 +48,13 @@ async function watch(login, turn, until) {
   while (Date.now() < until) {
     const next = Date.now() + POLL_MS;
     await Promise.all(Object.values(sessions).map((one) => read(one, zero)));
-    if (Object.values(sessions).every(({ url, states }) => !url || typeof states.at(-1)?.state === 'number')) break;
+    for (const name of ['web, id', 'ps4, no id', 'ps4, id']) {
+      const last = sessions[name].states.at(-1);
+      if (last?.state !== 'ad' || last.told) continue;
+      last.told = true;
+      console.log(`${new Date().toISOString().slice(11, 19)} ${login} at ${Math.round(last.t)} s: an ad in "${name}"; the others: ${names.filter((other) => other !== name).map((other) => `${other} ${sessions[other].states.at(-1)?.state}`).join(', ')}`);
+    }
+    if (Object.values(sessions).some(({ url, states }) => !url || typeof states.at(-1)?.state === 'number')) break; // they can no longer be compared
     await sleep(Math.max(0, next - Date.now()));
   }
   const end = (Date.now() - zero) / 1000;
@@ -70,14 +77,19 @@ async function watch(login, turn, until) {
 
 (async () => {
   const { withAds, without } = await findChannels();
-  const half = Math.ceil(CHANNELS / 2);
-  const channels = [...without.slice(0, CHANNELS - Math.min(half, withAds.length)), ...withAds.slice(0, half)];
-  console.log(`${withAds.length} of ${withAds.length + without.length} channels start with an ad now; watching ${channels.length} for ${MINUTES} minutes`);
+  const channels = withAds.flatMap((login, i) => (without[i] ? [login, without[i]] : [login]));
+  console.log(`${withAds.length} of ${withAds.length + without.length} channels start with an ad now; watching ${CHANNELS} at a time for ${MINUTES} minutes`);
   await sleep(values.out ? 0 : 80_000); // a new session shares the break of one that was opened within the last minute
   const until = Date.now() + MINUTES * 60_000;
-  const done = await Promise.all(channels.map(async (login, i) => {
+  const done = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: CHANNELS }, async (_, i) => {
     await sleep(i * 700);
-    return watch(login, i, until);
+    while (Date.now() < until && next < channels.length) {
+      const turn = next++;
+      done.push(await watch(channels[turn], turn, until));
+      await sleep(5000);
+    }
   }));
   const tell = (title, list) => {
     console.log(`\n${title}: ${list.length} breaks in any session`);
