@@ -7,6 +7,7 @@ function createWorkerHook(options) {
   'use strict';
   const { tools, fetch, onBlocked, setQuality = () => {}, saved = [], onSession = () => {}, onNote = () => {}, onLiveCopy = () => {}, now = Date.now } = options;
   let enabled = options.enabled !== false;
+  let holdAds = options.holdAds === true; // keep the picture still instead of playing an ad that nothing can replace
 
   // If ads come back, Twitch has probably started putting them in these too: this list is the first thing to update.
   // Tried in this order. The first two wait for the next ad, see keepReading. Both are PS4, because that never starts an ad
@@ -20,6 +21,7 @@ function createWorkerHook(options) {
   ];
   const LAST_RESORT = { name: 'autoplay', playerType: 'autoplay', platform: 'android' }; // 360p at most
   const CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko'; // Twitch's public website id, the same for everyone
+  const RECORDING_QUERY = 'query($login: String!) { user(login: $login) { stream { archiveVideo { id status } } } }';
   const TOKEN_QUERY = `query PlaybackAccessToken_Template($login: String!, $isLive: Boolean!, $vodID: ID!, $isVod: Boolean!, $playerType: String!, $platform: String!) {
     streamPlaybackAccessToken(channelName: $login, params: {platform: $platform, playerBackend: "mediaplayer", playerType: $playerType}) @include(if: $isLive) { value signature }
     videoPlaybackAccessToken(id: $vodID, params: {platform: $platform, playerBackend: "mediaplayer", playerType: $playerType}) @include(if: $isVod) { value signature }
@@ -38,6 +40,12 @@ function createWorkerHook(options) {
   const COPY_MS = 6000; // how old another player's playlist may be to stand in for the second stream, see otherPlayer
   const MOVE_MS = 5000; // time the player gets to move to a quality that the second session has
   const SMOOTH_MS = 3000; // the first part of that time, in which it can go on playing what it has
+  const HOLD_AD_MS = 300_000; // the longest the picture is held for an ad, should the end of it be missed
+  const RECORDING_MS = 3000; // how often the recording is read while it plays
+  const RECORDING_STUCK_MS = 25_000; // a recording that has nothing new for this long has stopped
+  const RECORDING_LAG = [-15, 60]; // seconds it can be behind the live stream; anything else means that the times do not fit
+  const LIVE_WINDOW = 14; // about as many live segments as a playlist has at most
+  const RECORDING_START = 2; // segments of 10 seconds to begin with: fewer, and the player would wait for the next one
   const MAX_PLAYERS = 8;
   const QUIET_MS = 10_000; // a player in a break that asks for nothing for this long has been closed, see onPlaylist
 
@@ -74,17 +82,18 @@ function createWorkerHook(options) {
     return String(error?.message ?? error).replace(/\S*:\/\/\S*/g, 'an address').slice(0, 80);
   }
 
-  async function openSession(player, { playerType, platform }) {
+  async function ask(body) {
     const answer = await request('https://gql.twitch.tv/gql', {
       method: 'POST',
       headers: { 'Client-ID': CLIENT_ID, 'Content-Type': 'text/plain;charset=UTF-8' },
-      body: JSON.stringify({
-        operationName: 'PlaybackAccessToken_Template',
-        query: TOKEN_QUERY,
-        variables: { isLive: true, login: player.channel, isVod: false, vodID: '', playerType, platform },
-      }),
+      body: JSON.stringify(body),
     });
-    const token = (await answer.json()).data?.streamPlaybackAccessToken;
+    return (await answer.json()).data;
+  }
+  const askForToken = (variables) => ask({ operationName: 'PlaybackAccessToken_Template', query: TOKEN_QUERY, variables });
+
+  async function openSession(player, { playerType, platform }) {
+    const token = (await askForToken({ isLive: true, login: player.channel, isVod: false, vodID: '', playerType, platform }))?.streamPlaybackAccessToken;
     if (!token) return null;
     const url = new URL(player.masterUrl); // same options as the player's own request, so the same qualities
     url.searchParams.set('sig', token.signature);
@@ -113,7 +122,7 @@ function createWorkerHook(options) {
   // Whether a playlist of another session ends in enough of the live stream to be played. Once the ad has been on
   // screen in this break, a few segments will do: anything is better than the rest of the ad.
   function isUsable(player, model, from) {
-    const needed = player.adBreak?.adShown ? RETURN_SEGMENTS_IN_AD : RETURN_SEGMENTS;
+    const needed = player.adBreak?.adShown || player.showing === 'held' ? RETURN_SEGMENTS_IN_AD : RETURN_SEGMENTS;
     return model.segments.length > 0 && (from === 0 || model.segments.length - from >= needed);
   }
 
@@ -136,6 +145,9 @@ function createWorkerHook(options) {
       const model = tools.parseMedia(await response.text(), type.name);
       const from = tools.liveTailStart(model);
       const usable = isUsable(player, model, from);
+      // At the start of a stream the player has had nothing yet, and its own playlist may begin with an ad.
+      const point = !player.last && from === 0 && tools.livePoint(model);
+      if (point) player.livePoint = { ...point, seenAt: now() };
       tell(usable ? 'no ad' : model.segments.length ? 'ad' : 'empty');
       return usable ? { type, model, from } : null;
     } catch (error) {
@@ -215,8 +227,12 @@ function createWorkerHook(options) {
         player.renewed ??= { ...waiting[0], name: `new ${waiting[0].name}`, replaces: waiting[0] };
         ask([player.renewed]);
       };
+      const lookFurther = () => {
+        openRecording(player); // takes a moment, and is only used if all of this fails
+        ask([waiting[1]]);
+      };
       // The next step is taken when there is no answer without an ad, or none at all for a while.
-      const steps = [() => ask([waiting[0]]), () => ask([waiting[1]]), renew, () => ask(others)];
+      const steps = [() => ask([waiting[0]]), lookFurther, renew, () => ask(others)];
       if (player.onLastResort) steps.unshift(() => ask([LAST_RESORT]));
       for (const step of steps) {
         step();
@@ -284,6 +300,91 @@ function createWorkerHook(options) {
     return { type: { name: best.kind ? `${best.kind} player` : 'another player' }, model, from };
   }
 
+  // Many channels let Twitch record the stream while it is live. That recording has no ads in it, also during a break that
+  // reaches every session, but it is some seconds behind and comes in pieces of 10 seconds. So it is only used when nothing
+  // else is without the ad. It is looked up once per break, as soon as the first waiting session has the ad.
+  function openRecording(player) {
+    player.recording ??= (async () => {
+      try {
+        const video = (await ask({ query: RECORDING_QUERY, variables: { login: player.channel } }))?.user?.stream?.archiveVideo;
+        if (video?.status !== 'RECORDING') return { problem: 'the channel makes none' };
+        const token = (await askForToken({ isLive: false, login: '', isVod: true, vodID: video.id, playerType: 'site', platform: 'web' }))?.videoPlaybackAccessToken;
+        if (!token) return { problem: 'no access' };
+        const url = new URL(`https://usher.ttvnw.net/vod/${encodeURIComponent(video.id)}.m3u8`);
+        const codecs = new URL(player.masterUrl).searchParams.get('supported_codecs');
+        const wanted = { allow_source: true, player_backend: 'mediaplayer', playlist_include_framerate: true, sig: token.signature, token: token.value };
+        for (const [key, value] of Object.entries(codecs ? { ...wanted, supported_codecs: codecs } : wanted)) url.searchParams.set(key, value);
+        const master = await request(url.href);
+        // 403: only for subscribers. That is the streamer's choice.
+        if (!master.ok) return { problem: `answered ${master.status}` };
+        return { variants: tools.parseMaster(await master.text()), first: null, model: null, readAt: -Infinity, grewAt: now() };
+      } catch (error) {
+        return { problem: describe(error) };
+      }
+    })();
+    return player.recording;
+  }
+
+  // Returns the recording as a playlist for the player, or null if it cannot be used.
+  async function readRecording(player, wanted) {
+    const recording = await openRecording(player);
+    const { livePoint } = player;
+    const refuse = (problem) => {
+      recording.problem = problem;
+      return null;
+    };
+    if (!recording.problem && !livePoint) refuse('place in the stream not known');
+    const variant = recording.problem ? null : tools.pickVariant(recording.variants, wanted);
+    if (!recording.problem && !variant) refuse('not in this video format');
+    if (!recording.problem && (now() - recording.readAt >= RECORDING_MS || recording.url !== variant.url)) {
+      try {
+        const response = await request(variant.url);
+        if (!response.ok) throw new Error(`answered ${response.status}`);
+        const model = tools.parseRecording(await response.text(), variant.url);
+        const last = model?.segments.at(-1);
+        if (!model) refuse('has an ad too');
+        else if (!last) refuse('empty');
+        else if (Boolean(last.map) !== Boolean(livePoint.map)) refuse('in another container');
+        else if (/-unmuted\./.test(last.url)) refuse('has muted parts');
+        else {
+          if (model.end > (recording.model?.end ?? 0)) recording.grewAt = now();
+          Object.assign(recording, { model, url: variant.url, readAt: now() });
+        }
+      } catch (error) {
+        if (!recording.model || recording.url !== variant.url) refuse(describe(error)); // else the next try may do
+      }
+    }
+    if (!recording.problem && now() - recording.grewAt > RECORDING_STUCK_MS) refuse('stopped');
+    if (!recording.problem && recording.first === null) {
+      const { segments, end } = recording.model;
+      const lag = livePoint.at + (now() - livePoint.seenAt) / 1000 - end;
+      if (lag < RECORDING_LAG[0] || lag > RECORDING_LAG[1]) refuse(`${Math.round(lag)} s behind`);
+      else {
+        // From where the player is, if that is recorded already. Else a little earlier, so that it has something to play.
+        const next = segments.findIndex(({ at, duration }) => at + duration > livePoint.at + livePoint.duration);
+        recording.first = Math.max(0, Math.min(next < 0 ? Infinity : next, segments.length - RECORDING_START));
+        note(player, `the recording is ${Math.round(lag)} s behind`);
+      }
+    }
+    if (recording.problem) {
+      noteChange(player, 'recording', `recording: ${recording.problem}`);
+      return null;
+    }
+    return tools.recordingAsLive(recording.model, recording.first, livePoint);
+  }
+
+  // The first segment of a live playlist that comes after what the player has of the recording. Returns -1 to go on with the
+  // recording: when it is ahead, or when a part in between would be missing that the recording has a few seconds later.
+  function afterRecording(player, model, from, end) {
+    const { livePoint } = player;
+    const startOf = ({ seq }) => livePoint.at + (seq - livePoint.seq) * livePoint.duration;
+    const live = model.segments.slice(from);
+    if (live.length < RETURN_SEGMENTS || live.some(({ seq }) => seq === null)) return -1;
+    const next = live.findIndex((segment) => startOf(segment) >= end - livePoint.duration / 2);
+    const isMissing = next === 0 && startOf(live[0]) > end + livePoint.duration / 2;
+    return next < 0 || (isMissing && live.length < LIVE_WINDOW) ? -1 : from + next;
+  }
+
   function createPlayer(url, login) {
     const channel = decodeURIComponent(login).toLowerCase();
     const { at, sessions = {} } = savedSessions.get(channel) ?? {};
@@ -300,10 +401,12 @@ function createWorkerHook(options) {
       onLastResort: false, // while a break is played from LAST_RESORT, see leaveLastResort
       lookAgainAt: 0,
       renewed: null, // the new session opened in this break, see findAdFree
+      recording: null, // promise of the recording used in this break, see openRecording
+      livePoint: null, // where in the broadcast the newest live playlist ended, see livePoint in playlist.js
       searchAgainAt: 0,
       lastKeptAt: -Infinity,
       serve: tools.createTrack(),
-      showing: 'live', // 'live': own session, 'backup': second session, 'ad': an ad we could not avoid
+      showing: 'live', // 'live': own session, 'backup': second session, 'recording', 'held': a still picture, 'ad': an ad we could not avoid
       last: null, // the newest playlist served: { text, at, url }
       detour: null, // set while the player is kept away from a quality because of an ad: { sawAd, at }
       leaving: null, // the quality the player was asked to leave and still asks for: { url, since, release }
@@ -434,13 +537,14 @@ function createWorkerHook(options) {
   // `how`: 'live' when the player's own stream is back, 'quiet' when the player stopped asking for playlists.
   function endBreak(player, how) {
     if (how === 'live') tally(player, null);
-    const { at, since, times, replaced, adShown } = player.adBreak;
-    if (replaced && !adShown) onBlocked(); // a break of which the viewer saw a part does not count
+    const { at, since, times, replaced, adShown, held } = player.adBreak;
+    if (replaced && !adShown && !held) onBlocked(); // a break that the viewer noticed does not count
     const parts = Object.entries(times).map(([what, ms]) => `${what} ${seconds(ms)}`);
     const ended = how === 'live' ? "back on the player's own stream" : 'this player stopped asking for playlists';
     note(player, `${ended} after ${seconds((how === 'live' ? now() : since) - at)}: ${parts.join(', ') || 'nothing played'}`);
     player.adBreak = null;
     player.onLastResort = false;
+    player.recording = null;
     if (player.renewed) player.sessions.delete(player.renewed);
     player.renewed = null;
   }
@@ -448,8 +552,10 @@ function createWorkerHook(options) {
   async function onPlaylist({ player, variant }, text, signal) {
     // Twitch can play a break in a player of its own and close it afterwards: that break is over too.
     for (const other of players) if (other.adBreak && other !== player && now() - other.adBreak.since > QUIET_MS) endBreak(other, 'quiet');
-    const serve = (model, from) => {
-      const served = player.serve(model, from, enabled);
+    const serve = (model, from, keepAll) => {
+      const served = player.serve(model, from, enabled, keepAll);
+      const point = from === 0 && tools.livePoint(model);
+      if (point) player.livePoint = { ...point, seenAt: now() };
       if (served) player.last = { text: served, at: now(), url: variant.url };
       else if (player.adBreak) noteChange(player, 'gave', 'repeated the last playlist: the new one was too old');
       // If a playlist is too old to use, repeat the newest one: anything else could have numbers that go back.
@@ -462,7 +568,7 @@ function createWorkerHook(options) {
     const own = tools.parseMedia(text);
     const tailStart = tools.liveTailStart(own);
     const liveCount = own.segments.length - tailStart;
-    const liveAgain = liveCount >= RETURN_SEGMENTS;
+    const liveAgain = liveCount >= (player.showing === 'held' ? RETURN_SEGMENTS_IN_AD : RETURN_SEGMENTS);
     const inAd = tailStart > 0 && !liveAgain;
     const adAnnounced = own.announced.some(({ discontinuity }) => discontinuity);
     if (inAd && enabled && !player.adBreak) {
@@ -491,6 +597,24 @@ function createWorkerHook(options) {
       if (!enabled || (isOver && !adAnnounced)) endDetour(player);
     }
 
+    // Once the recording plays, it goes on until the player's own stream is back. Going to and fro would repeat a part each time.
+    if (player.showing === 'recording' && player.recording && enabled) {
+      const { model } = await player.recording;
+      const next = afterRecording(player, own, tailStart, model.end);
+      if (next >= 0) {
+        player.showing = 'live';
+        if (player.adBreak) endBreak(player, 'live');
+        keepReading(player);
+        shareLive(player, variant, text);
+        return serve(own, next, true);
+      }
+      const playlist = await readRecording(player, variant);
+      if (playlist) {
+        keepReading(player);
+        return gave(player, 'recording', "playing the stream's recording", serve(playlist, 0, true));
+      }
+    }
+
     // An ad on screen that has come to its end in the player's own playlist as well is left to finish there.
     if (inAd && enabled && !(player.showing === 'ad' && liveCount > 0)) {
       const backup = (await findAdFree(player, variant)) ?? otherPlayer(player, variant);
@@ -504,6 +628,12 @@ function createWorkerHook(options) {
         keepReading(player); // a break can last for minutes, and the spare has to stay ready
         const answer = serve(backup.model, backup.from);
         return gave(player, 'second stream', `playing the second stream (${backup.type.name})`, answer);
+      }
+      const playlist = await readRecording(player, variant);
+      if (playlist && !signal?.aborted) {
+        player.showing = 'recording';
+        player.adBreak.replaced = true;
+        return gave(player, 'recording', "playing the stream's recording", serve(playlist, 0, true));
       }
       const { last } = player;
       if (player.showing === 'backup' && last.url === variant.url && now() - last.at < HOLD_MS) {
@@ -522,6 +652,13 @@ function createWorkerHook(options) {
         shareLive(player, variant, text);
       }
       return serve(own, tailStart);
+    }
+    // Nothing is without the ad. The player has played what it had, and waits with the last picture if it gets nothing new.
+    // Only for a playlist that says itself that it has an ad: should Twitch change its marks, the stream must not stop.
+    if (enabled && holdAds && player.last && player.showing !== 'ad' && tools.hasAd(own) && now() - player.adBreak.at < HOLD_AD_MS) {
+      player.showing = 'held';
+      player.adBreak.held = true;
+      return gave(player, 'still picture', 'keeping the picture still: no stream without the ad', player.last.text);
     }
     player.showing = 'ad'; // once an ad is on screen it plays out, unless an ad-free session turns up
     if (player.adBreak) player.adBreak.adShown = true;
@@ -577,6 +714,9 @@ function createWorkerHook(options) {
     expect, // the page goes to this channel
     setEnabled(value) {
       enabled = value;
+    },
+    setHoldAds(value) {
+      holdAds = value;
     },
     // The newest live playlist of a player in another worker of the page, see shareLive.
     addLiveCopy(copy) {

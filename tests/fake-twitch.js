@@ -60,4 +60,16 @@ function media({ session = 'own', id = '1080p60', head, joined, ads = [], fmp4 =
   return out.join('\n') + '\n';
 }
 
-module.exports = { master, media, VARIANTS, host };
+// The recording that Twitch makes of a stream while it is live: everything from the start, in pieces of 10 seconds, without
+// ads. `behind` is how many seconds its end is behind the live stream.
+const PIECE = 5; // live segments in one piece
+function recording({ id = '1080p60', head, behind = 4, fmp4 = false }) {
+  const pieces = Math.floor(((head + 1) * SEGMENT - behind) / (PIECE * SEGMENT));
+  const out = ['#EXTM3U', '#EXT-X-VERSION:6', '#EXT-X-TARGETDURATION:10', '#EXT-X-PLAYLIST-TYPE:EVENT', '#EXT-X-MEDIA-SEQUENCE:0'];
+  out.push('#EXT-X-TWITCH-ELAPSED-SECS:0.000', `#EXT-X-TWITCH-TOTAL-SECS:${(pieces * PIECE * SEGMENT).toFixed(3)}`);
+  if (fmp4) out.push('#EXT-X-MAP:URI="init-0.mp4"');
+  for (let i = 0; i < pieces; i++) out.push('#EXTINF:10.000,', `recording-${id}-${i}.${fmp4 ? 'mp4' : 'ts'}`);
+  return out.join('\n') + '\n';
+}
+
+module.exports = { master, media, recording, VARIANTS, host, PIECE };

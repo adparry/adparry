@@ -24,7 +24,7 @@ function createViewer() {
         if (line.startsWith('#EXT-X-MAP')) map = line;
         const announced = line.startsWith('#EXT-X-TWITCH-PREFETCH:');
         if (!line || (line.startsWith('#') && !announced)) continue;
-        const [, kind, quality, n] = /\/(live|ad)-(.+)-(\d+)\.\w+$/.exec(line);
+        const [, kind, quality, n] = /\/(live|ad|recording)-(.+)-(\d+)\.\w+$/.exec(line);
         const name = `${kind}-${n}`;
         assert.equal(/\.mp4$/.test(line), map !== null, 'fMP4 segments need an EXT-X-MAP, TS segments must not have one');
         if (segmentAt.has(number)) assert.equal(segmentAt.get(number), name, `number ${number} was reused`);
