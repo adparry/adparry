@@ -196,7 +196,9 @@ test('a recorded break is replayed: free waiting sessions block it, and one that
     assert.equal((await replay('off', free)).adPlayed, 30, kind);
     assert.deepEqual(await replay(ROOT, free), blocked, 'the same twice');
   }
-  assert.ok((await replay(ROOT, recorded())).adPlayed > 0);
+  const everywhere = await replay(ROOT, recorded());
+  assert.ok(everywhere.adPlayed > 0);
+  assert.match(everywhere.unknown, /own recording/, 'what was not recorded must not count');
 });
 
 test('a replay does not guess: a session that was not recorded is told, and not counted', async (t) => {

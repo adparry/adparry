@@ -67,7 +67,9 @@ async function replay(version, { name, kind, sessions }) {
     if (!byPlayer) result.requests += 1;
     await clock.sleep(TAKES[what]);
     if (what === 'token') {
-      const { platform, playerType } = JSON.parse(init.body).variables;
+      const { query, variables } = JSON.parse(init.body);
+      if (query.includes('archiveVideo')) return unknown("the stream's own recording");
+      const { platform, playerType } = variables;
       opened.push({ platform, playerType, recorded: null });
       return new Reply(JSON.stringify({ data: { streamPlaybackAccessToken: { value: String(opened.length - 1), signature: 'x' } } }));
     }
