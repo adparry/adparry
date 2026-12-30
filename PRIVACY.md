@@ -31,7 +31,8 @@ servers under `ttvnw.net`).
 
 While you watch a live stream, it asks Twitch for extra copies of that same stream, to have something to play during an ad:
 two to begin with, and a few more if those have an ad too. The requests hold the name of the channel you are watching,
-or have just clicked on. They are sent without your login and your cookies. As with anything your browser loads, Twitch sees
+or have just clicked on. They are sent without your login and your cookies. Each copy is asked for with a device id
+that AdParry makes up for it and does not keep. It is never your own. As with anything your browser loads, Twitch sees
 your IP address.
 
 AdParry never sends its notes anywhere. **Report an ad** in the popup copies them to your clipboard and opens the report

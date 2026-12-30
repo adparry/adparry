@@ -391,9 +391,12 @@ test('backup requests are anonymous and use their own token', async () => {
   const { state } = await watch({ ads: MID_ROLL });
   const extra = state.requests.filter(({ url }) => url !== MASTER && !url.includes('/own/'));
   assert.ok(extra.length > 0);
+  const ids = extra.filter(({ url }) => url.startsWith('https://gql.')).map(({ init }) => init.headers['X-Device-Id']);
+  for (const id of ids) assert.match(id, /^[0-9a-f]{32}$/);
+  assert.equal(new Set(ids).size, ids.length); // a new one each time, so that it cannot be the viewer's
   for (const { url, init } of extra) {
     assert.equal(init.credentials, 'omit');
-    assert.ok(!Object.keys(init.headers ?? {}).some((name) => /auth|integrity|device/i.test(name)));
+    assert.ok(!Object.keys(init.headers ?? {}).some((name) => /auth|integrity/i.test(name)));
     assert.ok(!url.includes('mine') && !url.includes('parent_domains'));
   }
 });

@@ -74,10 +74,14 @@ function createWorkerHook(options) {
     return String(error?.message ?? error).replace(/\S*:\/\/\S*/g, 'an address').slice(0, 80);
   }
 
+  const randomId = () => crypto.randomUUID().replaceAll('-', '');
+
+  // Twitch gives no ads to a session of a device that it has not met before (30 Dec 2026: no ads on 20 channels in 20
+  // minutes, and ads on 9 of 10 channels without an id). So each session gets an id of its own. It is not the viewer's.
   async function openSession(player, { playerType, platform }) {
     const answer = await request('https://gql.twitch.tv/gql', {
       method: 'POST',
-      headers: { 'Client-ID': CLIENT_ID, 'Content-Type': 'text/plain;charset=UTF-8' },
+      headers: { 'Client-ID': CLIENT_ID, 'Content-Type': 'text/plain;charset=UTF-8', 'X-Device-Id': randomId() },
       body: JSON.stringify({
         operationName: 'PlaybackAccessToken_Template',
         query: TOKEN_QUERY,
@@ -91,7 +95,7 @@ function createWorkerHook(options) {
     url.searchParams.set('token', token.value);
     url.searchParams.delete('parent_domains');
     if (url.searchParams.has('play_session_id')) {
-      url.searchParams.set('play_session_id', crypto.randomUUID().replaceAll('-', ''));
+      url.searchParams.set('play_session_id', randomId());
     }
     const master = await request(url.href);
     const variants = master.ok ? tools.parseMaster(await master.text()) : [];

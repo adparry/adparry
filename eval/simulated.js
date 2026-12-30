@@ -66,6 +66,9 @@ async function simulate(version, number) {
   const byClick = chance('click') < 0.6;
   const preRoll = chance('pre-roll') < 0.6 ? Math.round(between('pre-roll length', 7, 16)) : 0;
   const midRoll = chance('mid-roll') < 0.5 ? { after: Math.round(between('mid-roll at', 45, 60)), length: Math.round(between('mid-roll length', 7, 24)), reachesAll: chance('reaches all') < 0.4 } : null;
+  // Measured on 30 Dec 2026: a session whose token was asked for with a new device id got no ads. Whether that lasts is not
+  // known, so it holds in half of the visits. In the others AdParry has to do without it.
+  const sparesNewDevices = chance('spares new devices') < 0.5;
 
   const firstHead = 5000;
   const head = () => firstHead + Math.floor(clock.now() / POLL_MS);
@@ -74,15 +77,17 @@ async function simulate(version, number) {
   const result = { number, byClick, flaky, slow: speed > 1, adOffered: 0, adPlayed: 0, skipped: 0, stalled: 0, start: NaN, requests: 0, ready: 0, broken: null };
 
   function adsOf(session) {
+    if (sparesNewDevices && session.endsWith('new')) return [];
     const own = sessions.get('own');
+    const name = session.replace('new', ''); // so that the other version meets the same delays
     const { at, head: joined } = sessions.get(session);
     const ads = [];
     const shares = session === 'own' || (own && at >= own.at && at < own.at + JOIN_MS);
     if (preRoll && shares && joined < own.head + preRoll) ads.push([own.head, own.head + preRoll]);
-    else if (session !== 'own' && chance(`own ad of ${session}`) < 0.03) ads.push([joined, joined + 7]);
+    else if (session !== 'own' && chance(`own ad of ${name}`) < 0.03) ads.push([joined, joined + 7]);
     if (midRoll && own) {
       const from = own.head + midRoll.after;
-      const late = Math.round(between(`delay ${session}`, 0, 4));
+      const late = Math.round(between(`delay ${name}`, 0, 4));
       if (session === 'own' || joined >= from) ads.push([from, from + midRoll.length]);
       else if (midRoll.reachesAll) ads.push([from + late, from + midRoll.length]);
     }
@@ -107,7 +112,7 @@ async function simulate(version, number) {
     }
     await clock.sleep(takes / 4); // on its way to Twitch
     let body;
-    if (kind === 'token') body = JSON.stringify({ data: { streamPlaybackAccessToken: { value: `s${count}`, signature: 'x' } } });
+    if (kind === 'token') body = JSON.stringify({ data: { streamPlaybackAccessToken: { value: `s${count}${new Headers(init.headers).has('X-Device-Id') ? 'new' : ''}`, signature: 'x' } } });
     else if (kind === 'master') body = master(byPlayer ? (url.includes('/second.') ? 'own' : 'first') : new URL(url).searchParams.get('token') + (url.includes('/second.') ? '' : 'first'));
     else {
       if (isFirst) sessions.set(session, { at: clock.now(), head: head() });

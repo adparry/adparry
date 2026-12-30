@@ -67,7 +67,9 @@ const listsAd = (text) => readPlaylist(text).some(({ live }) => !live);
 
 // A session: { platform, playerType, role: 'own' | 'waiting' | 'new', variant, readings: [[ms, text]] }
 async function open(login, kind, role, wanted) {
-  const response = await fetch(await masterUrl(login, kind), { signal: AbortSignal.timeout(8000) });
+  // As worker-hook.js does it. The player's own session goes without: Twitch would give it no ads to record.
+  const device = role === 'own' ? undefined : crypto.randomUUID().replaceAll('-', '');
+  const response = await fetch(await masterUrl(login, { ...kind, device }), { signal: AbortSignal.timeout(8000) });
   const variants = response.ok ? tools.parseMaster(await response.text()) : [];
   const variant = wanted ? tools.pickVariant(variants, wanted) : variants[0];
   if (!variant) throw new Error('no such stream');

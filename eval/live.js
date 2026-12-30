@@ -20,16 +20,17 @@ const REST_MS = 80_000; // a new session shares the break of one that was opened
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const get = (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(8000) });
 
-async function gql(query, variables = {}) {
-  const init = { method: 'POST', headers: { 'Client-ID': CLIENT_ID, 'Content-Type': 'text/plain' }, body: JSON.stringify({ query, variables }) };
+async function gql(query, variables = {}, headers = {}) {
+  const init = { method: 'POST', headers: { 'Client-ID': CLIENT_ID, 'Content-Type': 'text/plain', ...headers }, body: JSON.stringify({ query, variables }) };
   return (await (await get('https://gql.twitch.tv/gql', init)).json()).data;
 }
 
 // The address that Twitch's player would ask for, for a new viewer who is not logged in.
-async function masterUrl(login, { platform = 'web', playerType = 'site' } = {}) {
+async function masterUrl(login, { platform = 'web', playerType = 'site', device } = {}) {
   const data = await gql(
     'query($login: String!, $platform: String!, $playerType: String!) { streamPlaybackAccessToken(channelName: $login, params: {platform: $platform, playerBackend: "mediaplayer", playerType: $playerType}) { value signature } }',
     { login, platform, playerType },
+    device && { 'X-Device-Id': device },
   );
   const url = new URL(`https://usher.ttvnw.net/api/v2/channel/hls/${login}.m3u8`);
   const options = {
