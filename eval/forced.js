@@ -66,9 +66,8 @@ function measure() {
     const video = [...document.querySelectorAll('video')].sort((a, b) => b.clientWidth - a.clientWidth)[0];
     if (!video) return;
     video.muted = true;
-    const now = performance.now();
     const ahead = video.buffered.length ? video.buffered.end(video.buffered.length - 1) - video.currentTime : 0;
-    const row = { t: Math.round(now), at: video.currentTime, ahead: +ahead.toFixed(2), rate: video.playbackRate, paused: video.paused, state: video.readyState, h: video.videoHeight, frames: video.getVideoPlaybackQuality?.().totalVideoFrames, src: video.currentSrc.slice(-8), error: video.error?.message };
+    const row = { t: Date.now(), at: video.currentTime, ahead: +ahead.toFixed(2), rate: video.playbackRate, paused: video.paused, state: video.readyState, h: video.videoHeight, frames: video.getVideoPlaybackQuality?.().totalVideoFrames, src: video.currentSrc.slice(-8), error: video.error?.message };
     if (last) row.moved = +(row.at - last.at).toFixed(2);
     window.__log.push((last = row));
   }, 500);
@@ -90,7 +89,7 @@ function measure() {
   const browser = spawn(chrome, [...args, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const began = Date.now();
   const lines = [];
-  const log = (text) => { const line = `${((Date.now() - began) / 1000).toFixed(1).padStart(6)} ${text}`; lines.push(line); console.log(line.slice(0, 300)); };
+  const log = (text) => { const line = `${((Date.now() - began) / 1000).toFixed(1).padStart(6)} ${text}`; lines.push(line); console.log(line.slice(0, 5000)); };
   try {
     const address = await new Promise((resolve, reject) => {
       let text = '';
@@ -131,6 +130,19 @@ function measure() {
     const target = path.join(process.env.OUT ?? process.cwd(), name);
     writeFileSync(`${target}.json`, JSON.stringify({ channel, before, length, after, mode, lines, rows }));
     if (shot.data) writeFileSync(`${target}.jpg`, Buffer.from(shot.data, 'base64'));
+    const when = (row) => ((row.t - began) / 1000).toFixed(0);
+    const events = [];
+    rows.forEach((row, i) => {
+      const old = rows[i - 1];
+      if (!old) return;
+      const what = [];
+      if (row.moved > 0.1 !== old.moved > 0.1) what.push(row.moved > 0.1 ? 'plays' : 'stands still');
+      if (Math.abs(row.moved) > 2) what.push(`jumped ${row.moved} s`);
+      for (const key of ['rate', 'h', 'src', 'paused', 'error']) if (row[key] !== old[key]) what.push(`${key} ${old[key]} -> ${row[key]}`);
+      if (what.length) events.push(`${when(row)}s ${what.join(', ')} (ahead ${row.ahead})`);
+    });
+    log(`EVENTS ${events.join(' | ').slice(0, 4000)}`);
+    log(`AHEAD every 5 s: ${rows.filter((_, i) => i % 10 === 0).map((row) => `${when(row)}:${row.ahead}`).join(' ')}`);
     let still = 0, worst = 0, total = 0;
     const from = rows.findIndex((row) => row.moved > 0.2);
     for (const row of from < 0 ? [] : rows.slice(from)) { if (!(row.moved > 0.1)) { still += 0.5; total += 0.5; worst = Math.max(worst, still); } else still = 0; }
