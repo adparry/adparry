@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.5 (30 December 2026)
+
+- After an ad break in which only a 360p copy of the stream was free of ads, later breaks could play at 360p too, although a
+  better copy was there. Each break now starts at full quality again, and AdParry leaves 360p as soon as a better copy is
+  free of the ad.
+- The popup says when AdParry does not run in the current tab. A Twitch tab that was open before you installed AdParry has to
+  be reloaded once.
+- The popup counts an ad break as blocked only if you saw no part of the ad.
+- In a private window, the popup says that no notes for **Report an ad** are kept there.
+- After 10 blocked ad breaks, the popup has a link to rate AdParry in the store you installed it from.
+- Fixed a rare mistake that could let an ad through when an extra copy of the stream had just been closed.
+
 ## 1.2.4 (23 December 2026)
 
 - Going from one channel to another is faster: AdParry gets its copies of the stream ready at your click, instead of when the
