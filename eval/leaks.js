@@ -45,9 +45,9 @@ const KINDS = [
   kind('ps4', 'site', { bare: true }, 'ps4, no options'),
 ];
 
-async function token(login, { platform, playerType, device }) {
+async function token(login, { platform, playerType, device, deviceId }) {
   const query = 'query($login: String!, $playerType: String!, $platform: String!) { streamPlaybackAccessToken(channelName: $login, params: {platform: $platform, playerBackend: "mediaplayer", playerType: $playerType}) { value signature } }';
-  const response = await fetch('https://gql.twitch.tv/gql', { method: 'POST', headers: { 'Client-ID': CLIENT_ID, 'Content-Type': 'text/plain', ...(device && { 'X-Device-Id': device }) }, body: JSON.stringify({ query, variables: { login, playerType, platform } }), signal: AbortSignal.timeout(8000) });
+  const response = await fetch('https://gql.twitch.tv/gql', { method: 'POST', headers: { 'Client-ID': CLIENT_ID, 'Content-Type': 'text/plain', ...(device && { 'X-Device-Id': device }), ...(deviceId && { 'Device-ID': deviceId }) }, body: JSON.stringify({ query, variables: { login, playerType, platform } }), signal: AbortSignal.timeout(8000) });
   const answer = await response.json();
   return answer.data?.streamPlaybackAccessToken ?? { problem: String(answer.errors?.[0]?.message ?? response.status).slice(0, 80) };
 }
@@ -63,6 +63,8 @@ async function open(login, wanted) {
     const got = await token(login, wanted);
     if (got.problem) throw new Error(got.problem);
     session.rights = rights(got.value);
+    const { device_id: said } = JSON.parse(got.value);
+    session.device = !said ? 'none' : [wanted.device, wanted.deviceId].includes(said) ? 'the one that was sent' : 'another one';
     const { v1, bare, ...usher } = wanted.usher;
     const url = new URL(`https://usher.ttvnw.net/api/${v1 ? '' : 'v2/'}channel/hls/${login}.m3u8`);
     const options = bare ? { allow_source: true } : { allow_source: true, fast_bread: true, include_unavailable: true, p: Math.floor(Math.random() * 1e7), platform: 'web', play_session_id: wanted.play ?? crypto.randomUUID().replaceAll('-', ''), player_backend: 'mediaplayer', playlist_include_framerate: true, reassignments_supported: true, supported_codecs: 'av1,h265,h264', transcode_mode: 'cbr_v1' };

@@ -66,9 +66,9 @@ async function simulate(version, number) {
   const byClick = chance('click') < 0.6;
   const preRoll = chance('pre-roll') < 0.6 ? Math.round(between('pre-roll length', 7, 16)) : 0;
   const midRoll = chance('mid-roll') < 0.5 ? { after: Math.round(between('mid-roll at', 45, 60)), length: Math.round(between('mid-roll length', 7, 24)), reachesAll: chance('reaches all') < 0.4 } : null;
-  // Measured on 30 Dec 2026: a session whose token was asked for with a new device id got no ads. Whether that lasts is not
+  // Measured on 30 Dec 2026: a session whose token was asked for with X-Device-Id got no ads. Whether that lasts is not
   // known, so it holds in half of the visits. In the others AdParry has to do without it.
-  const sparesNewDevices = chance('spares new devices') < 0.5;
+  const sparesByHeader = chance('spares by header') < 0.5;
 
   const firstHead = 5000;
   const head = () => firstHead + Math.floor(clock.now() / POLL_MS);
@@ -77,7 +77,7 @@ async function simulate(version, number) {
   const result = { number, byClick, flaky, slow: speed > 1, adOffered: 0, adPlayed: 0, skipped: 0, stalled: 0, start: NaN, requests: 0, ready: 0, broken: null };
 
   function adsOf(session) {
-    if (sparesNewDevices && session.endsWith('new')) return [];
+    if (sparesByHeader && session.endsWith('new')) return [];
     const own = sessions.get('own');
     const name = session.replace('new', ''); // so that the other version meets the same delays
     const { at, head: joined } = sessions.get(session);

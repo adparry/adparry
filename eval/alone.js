@@ -2,8 +2,9 @@
 // Copyright (C) 2026 Grene98 and AdParry contributors
 // The same question as in device.js, but with one session per channel and nothing beside it. So no other session can have
 // taken the ad in its place.
-//   node eval/alone.js [--minutes 20] [--channels 30]
-// A third of the channels gets no device id, a third a new one, and a third one that is kept from run to run.
+//   node eval/alone.js [--minutes 15] [--channels 40]
+// The channels are shared out over the ways to send a device id: none, X-Device-Id with a new one or with one that is kept
+// from run to run, Device-ID as in Twitch's own player, and both headers.
 'use strict';
 const { mkdirSync, appendFileSync, readFileSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
@@ -13,8 +14,8 @@ const { open, kind } = require('./leaks.js');
 
 const option = { type: 'string' };
 const { values } = parseArgs({ options: { minutes: option, channels: option, out: option } });
-const MINUTES = Number(values.minutes ?? 20);
-const CHANNELS = Number(values.channels ?? 30);
+const MINUTES = Number(values.minutes ?? 15);
+const CHANNELS = Number(values.channels ?? 40);
 const OUT = values.out ?? path.join(__dirname, '../dist/leaks');
 const POLL_MS = 4000;
 const START = 90;
@@ -35,13 +36,22 @@ function kept() {
   }
 }
 const keptId = kept();
-const SORTS = { 'no id': () => undefined, 'a new id': id, 'the kept id': () => keptId.id };
+const SORTS = {
+  'no id': () => ({}),
+  'X-Device-Id, new': () => ({ device: id() }),
+  'X-Device-Id, kept': () => ({ device: keptId.id }),
+  'Device-ID, new': () => ({ deviceId: id() }),
+  'both, new': () => {
+    const one = id();
+    return { device: one, deviceId: one };
+  },
+};
 const names = Object.keys(SORTS);
 
 async function watch(login, name, until) {
   const zero = Date.now();
-  const session = await open(login, { ...kind('web', 'site'), device: SORTS[name]() });
-  const seen = { login, name, problem: session.problem, breaks: [], live: 0, refused: null, longestStill: 0, seconds: 0 };
+  const session = await open(login, { ...kind('web', 'site'), ...SORTS[name]() });
+  const seen = { login, name, problem: session.problem, device: session.device, breaks: [], live: 0, refused: null, longestStill: 0, seconds: 0 };
   let last = null; // the last segment, and when it was new
   let movedAt = Date.now();
   let first = null;
@@ -93,7 +103,7 @@ async function watch(login, name, until) {
     const mine = done.filter((one) => one.name === name && !one.problem);
     const breaks = mine.flatMap((one) => one.breaks);
     const count = (list) => `${list.length} (${Math.round(list.reduce((sum, { from, to }) => sum + to - from, 0))} s)`;
-    console.log(`\n${name}: ${mine.length} channels, ${Math.round(mine.reduce((sum, { seconds }) => sum + seconds, 0) / 60)} minutes watched`);
+    console.log(`\n${name}: ${mine.length} channels, ${Math.round(mine.reduce((sum, { seconds }) => sum + seconds, 0) / 60)} minutes watched; device id in the token: ${[...new Set(mine.map(({ device }) => device))].join(', ')}`);
     console.log(`  ads at the start: ${count(breaks.filter(({ from }) => from < START))}; in the middle: ${count(breaks.filter(({ from }) => from >= START))}`);
     for (const { login, seconds, live, longestStill, refused, breaks: ads } of mine) console.log(`  ${login}: ${Math.round(seconds)} s, the live stream moved ${live} s, longest standstill ${Math.round(longestStill)} s${refused ? `, refused with ${refused}` : ''}; ads at ${ads.map(({ from }) => Math.round(from)).join(', ') || 'no time'}`);
   }
