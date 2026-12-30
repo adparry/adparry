@@ -9,6 +9,7 @@ const { createViewer } = require('../tests/viewer.js');
 const { loadVersion } = require('./versions.js');
 
 const POLL_MS = 2000; // also the length of a segment
+const RECORDING_POLL_MS = 10_000; // the player asks less often for a playlist with pieces of 10 seconds. Measured on 30 Dec 2026
 const CLICK_MS = 300; // from the click on a channel to the player asking for the stream, measured on 23 Dec 2026
 const JOIN_MS = 60_000; // sessions read for the first time this long after the player's first reading share its break: the strictest
 // that was seen, on 14 Dec 2026. On 23 Dec 2026 only sessions like the player's own did.
@@ -145,8 +146,9 @@ async function simulate(version, number) {
       result.start = clock.now() - asked;
       result.ready = [...sessions.keys()].filter((name) => !name.endsWith('first')).length;
       const viewer = createViewer();
-      for (let i = 0; i < 100; i++) {
-        const next = clock.now() + POLL_MS;
+      const end = clock.now() + 100 * POLL_MS;
+      while (clock.now() < end) {
+        let next = clock.now() + POLL_MS;
         const text = await (await hook.fetch(`${host}/own/1080p60.m3u8`)).text();
         if (!result.broken) {
           try {
@@ -155,6 +157,7 @@ async function simulate(version, number) {
             result.broken = error.message.split('\n')[0];
           }
         }
+        if (text.includes('recording-') && !text.includes('live-')) next += RECORDING_POLL_MS - POLL_MS;
         await clock.sleep(Math.max(0, next - clock.now()));
       }
       const played = viewer.played;

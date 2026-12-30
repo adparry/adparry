@@ -16,7 +16,7 @@ const MASTER = 'https://usher.ttvnw.net/api/v2/channel/hls/somechannel.m3u8?sig=
 // `joinsBreak`, a backup session gets the viewer's ads unless it was read before the viewer's own session was. One that was
 // read in time still gets its `backupAds`.
 // `before` is the outcome of an earlier visit: the page was loaded again, and Twitch still remembers that visit.
-async function watch({ ads = [], backupAds = {}, freshAds = 0, joinsBreak = false, from = 5000, polls = 60, fmp4 = false, down = () => false, slow = () => false, expired = () => false, at = {}, ownVariants, quality = () => '1080p60', enabled = true, page, before, master: masterUrl = MASTER, noteFails = false, recorded = null, holdAds = false }) {
+async function watch({ ads = [], backupAds = {}, freshAds = 0, joinsBreak = false, from = 5000, polls = 60, fmp4 = false, down = () => false, slow = () => false, expired = () => false, at = {}, ownVariants, quality = () => '1080p60', enabled = true, page, before, master: masterUrl = MASTER, noteFails = false, recorded = null, holdAds = false, step = () => 1 }) {
   // `page` stands in for the page's side of a quality change: the viewer watches `page.quality`.
   // With `page.auto` it starts at 360p and goes to 1440p at once, or as high as `page.ceiling`. As recorded, Auto only
   // looks at its ceiling between two requests: one that is not answered keeps it waiting.
@@ -83,6 +83,7 @@ async function watch({ ads = [], backupAds = {}, freshAds = 0, joinsBreak = fals
   };
   const hook = createWorkerHook({ tools: createPlaylistTools(), fetch, enabled, holdAds, saved: state.saved, onSession, onNote, now: () => state.clock, onBlocked: () => state.blocked++, setQuality });
   const viewer = createViewer();
+  let served = '';
   const asked = performance.now();
   await hook.fetch(masterUrl);
   const startedAfter = performance.now() - asked;
@@ -94,10 +95,11 @@ async function watch({ ads = [], backupAds = {}, freshAds = 0, joinsBreak = fals
       const left = new Promise((resolve) => (moved = () => page.quality !== asked && resolve(null)));
       const reply = hook.fetch(`${host}/own/${asked}.m3u8`).then((response) => response.text());
       const text = await Promise.race([reply, left]);
-      if (text !== null) viewer.watch(text);
+      if (text !== null) viewer.watch((served = text));
     }
-    state.head += 1;
-    state.clock += 2000;
+    const segments = step(served); // how long the player waits before it asks again
+    state.head += segments;
+    state.clock += segments * 2000;
   }
   return { viewer, state, startedAfter, adsPlayed: viewer.played.filter(({ kind }) => kind === 'ad').length };
 }
@@ -249,6 +251,35 @@ for (const fmp4 of [false, true]) {
     });
   }
 }
+
+// Measured on 30 Dec 2026: a player that is given pieces of 10 seconds asks for its playlist about every 10 seconds.
+test('a player that asks every 10 seconds while the recording plays comes back to the live stream', async () => {
+  const ads = [[5030, 5075]];
+  for (const behind of [0, 4, 10, 14]) {
+    for (const wait of [4, 5, 6]) {
+      const step = (text) => (/recording-/.test(text) && !/\/live-/.test(text) ? wait : 1);
+      const { viewer, adsPlayed } = await watch({ ads, backupAds: EVERYWHERE(ads), recorded: { behind }, step, polls: 90 });
+      const played = spans(viewer);
+      for (let i = 1; i < played.length; i++) assert.ok(played[i][0] <= played[i - 1][1], `a part is missing between ${played[i - 1]} and ${played[i]}`);
+      assert.equal(adsPlayed, 0);
+      assert.equal(viewer.played.at(-1).kind, 'live');
+      assert.ok(viewer.played.findLast(({ kind }) => kind === 'recording').n * PIECE <= 5095, 'the recording played on after the break');
+    }
+  }
+});
+
+// Seen on 30 Dec 2026: Twitch opened its picture-by-picture player during the break. It had only seen the ad.
+test('a second player that opens in the break finds its place in the recording', async () => {
+  const ads = [[5030, 5075]];
+  let given;
+  const open = async (hook) => {
+    await hook.fetch(MASTER.replace('token=mine', 'token=second'));
+    given = await (await hook.fetch(`${host}/second/360p30.m3u8`)).text();
+  };
+  await watch({ ads, backupAds: { ...EVERYWHERE(ads), second: [[4960, 5075]] }, recorded: {}, at: { 40: open } });
+  assert.match(given, /recording-360p30-/);
+  assert.doesNotMatch(given, /\/ad-/);
+});
 
 test('an ad at the start of a stream that every session has is replaced by the recording', async () => {
   const ads = [[5000, 5016]];
@@ -545,8 +576,8 @@ test('the notes say which sessions had the ad, and when it played', async () => 
   const everywhere = { ps4: MID_ROLL, ps5: MID_ROLL, embed: MID_ROLL, popout: MID_ROLL, android: MID_ROLL };
   const { state } = await watch({ ads: MID_ROLL, backupAds: everywhere });
   assert.deepEqual(texts(state).slice(3), [
-    'asked ps4 ad, ps4-spare ad, new ps4 ad, ps5 ad, embed ad, popout ad, autoplay ad: none without an ad',
     'recording: the channel makes none',
+    'asked ps4 ad, ps4-spare ad, new ps4 ad, ps5 ad, embed ad, popout ad, autoplay ad: none without an ad',
     'playing the ad: no stream without it',
     "back on the player's own stream after 60 s: ad 60 s",
   ]);
@@ -624,7 +655,7 @@ test('the notes end a break whose player Twitch closed, and name the kind of pla
   await hook.fetch(masterOf('site'));
   await hook.fetch(masterOf('picture-by-picture'));
   for (let i = 0; i < 3; i++, clock += 2000) await hook.fetch(`${host}/picture-by-picture/1080p60.m3u8`);
-  clock += 20_000;
+  clock += 30_000;
   await hook.fetch(`${host}/site/1080p60.m3u8`);
   assert.deepEqual(notes.filter((text) => /opened|stopped/.test(text)), [
     'opened the stream for the site player: 4 qualities',

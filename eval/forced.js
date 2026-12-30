@@ -147,6 +147,7 @@ function measure() {
     const from = rows.findIndex((row) => row.moved > 0.2);
     for (const row of from < 0 ? [] : rows.slice(from)) { if (!(row.moved > 0.1)) { still += 0.5; total += 0.5; worst = Math.max(worst, still); } else still = 0; }
     log(`RESULT ${channel}: ${rows.length} readings, longest standstill ${worst} s, total ${total} s, buffer at the end ${rows.at(-1)?.ahead} s, ${rows.at(-1)?.h}p, error: ${rows.at(-1)?.error ?? 'none'}`);
+    if (!lines.some((line) => line.includes('opened the stream'))) log(`UNUSABLE ${channel}: no live stream was opened. Offline channels play an old video, which says nothing.`);
     await send('Browser.close');
   } finally {
     await sleep(1000);

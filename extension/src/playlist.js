@@ -214,7 +214,7 @@ function createPlaylistTools() {
       ranges.length === model.ranges.length &&
       tail.length === model.tail.length &&
       segments.every((segment, i) => segment.discontinuity === model.segments[i].discontinuity);
-    if (unchanged) return model.text;
+    if (unchanged && model.text) return model.text;
 
     const out = [...model.header, `#EXT-X-MEDIA-SEQUENCE:${start}`];
     if (model.elapsed !== null) {
@@ -286,7 +286,7 @@ function createPlaylistTools() {
   // `duration`. Null for a playlist with an ad in it, because then the seconds may not be right.
   function livePoint(model) {
     const last = model.segments.at(-1);
-    if (!last || last.seq === null || model.elapsed === null || liveTailStart(model) > 0) return null;
+    if (!last || last.seq === null || model.source === 'recording' || model.elapsed === null || liveTailStart(model) > 0) return null;
     const total = model.segments.reduce((sum, segment) => sum + segment.duration, 0);
     const duration = total / model.segments.length;
     return { seq: last.seq, at: model.elapsed + total - last.duration, duration, time: last.time, map: last.map, header: model.header };
