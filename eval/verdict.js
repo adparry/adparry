@@ -119,7 +119,7 @@ function judge(oldVisits, newVisits, { inPairs = false, isLive = false, control 
     row('visits with a second stream read too late', (v) => share(v.late.hits, v.late.n)),
     row('visits with a pause or a hole', (v) => share(v.disturbed.hits, v.disturbed.n)),
     row('playlists that freeze the player', (v) => v.broken.length),
-    row('wait for the stream after a click (median)', (v) => `${Math.round(v.startAfterClick)} ms`),
+    ...(oldVisits.some(({ byClick }) => byClick) ? [row('wait for the stream after a click (median)', (v) => `${Math.round(v.startAfterClick)} ms`)] : []),
     row('wait for the stream on a new page (median)', (v) => `${Math.round(v.startOnNewPage)} ms`),
     row('extra requests per visit', (v) => v.requests.toFixed(1)),
   ];

@@ -208,6 +208,15 @@ test('a replay notices a version that is worse', async (t) => {
   assert.equal(await result(changed(t, 'const inAd = tailStart > 0 && !liveAgain;', 'const inAd = false;')), 'worse');
 });
 
+test('the recordings of the project hold no address and no token, and every version can be sent through them', async () => {
+  for (const recording of loadRecordings([path.join(ROOT, 'eval/recordings')])) {
+    const text = JSON.stringify(recording).replaceAll('https://recorded.example/', '');
+    assert.doesNotMatch(text, /https?:|token|sig=|ttvnw|\bID=/, recording.name);
+    const { unknown, broken } = await replay(ROOT, recording);
+    assert.deepEqual([unknown, broken], [null, null], recording.name);
+  }
+});
+
 test('a recording keeps no address, token or name', (t) => {
   const text = media({ session: 'secret', head: 5010, joined: 4900, ads: [[5000, 5005]], fmp4: true }) + '#EXT-X-NEW-TAG:secret=1\n#EXT-X-DATERANGE:ID="secret",CLASS="twitch-ad-quartile",X-TV-TWITCH-AD-URL="https://secret",DURATION=2.0\n';
   const cleaned = clean(text);

@@ -102,7 +102,7 @@ async function main() {
   if (isLive) console.log(`runs of this code so far, all counted: ${visits.runs}`);
   if (visits.control) console.log(`without AdParry, an ad was shown in ${visits.control.filter(({ adPlayed }) => adPlayed > 0).length} of ${visits.control.filter(({ adOffered }) => adOffered > 0).length} breaks`);
   for (const { '': name, old, new: now } of table) console.log(`${name.padEnd(44)}${String(old).padEnd(18)}${now}`);
-  console.log(`\n${{ ok: 'OK: not worse than the old version', worse: 'WORSE: do not release this', unsure: 'UNSURE: run it again with more visits' }[result]}`);
+  console.log(`\n${{ ok: 'OK: not worse than the old version', worse: 'WORSE: do not release this', unsure: isReplay ? 'UNSURE: more recorded breaks are needed (npm run eval:record)' : 'UNSURE: run it again with more visits' }[result]}`);
   for (const reason of reasons) console.log(`- ${reason}`);
   if (!isLive && !isReplay) {
     const more = visits.new.filter((visit, i) => visit.adPlayed > visits.old[i].adPlayed);
