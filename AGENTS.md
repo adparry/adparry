@@ -21,8 +21,8 @@ Do all of this, every time, for every change in `extension/` (the `verify` skill
 2. `npm run eval` compares your files with the last release on an imitation of Twitch. It takes 10 seconds.
 3. `npm run eval:replay` does the same with real ad breaks that were recorded on Twitch. It takes seconds. It needs recordings
    of the last 14 days, 17 at the start of a stream and 17 in the middle: `npm run eval:record` makes them, in about 15 minutes
-   at a time. Nobody has to wait for that, and they serve every later change. It saves them in `dist/recordings`: move them to
-   `eval/recordings` to share them. Never leave out one in which an ad got through.
+   at a time. Nobody has to wait for that, and they serve every later change. They stay on your computer,
+   in `dist/recordings`: do not add them to the repository. Never leave out one in which an ad got through.
 4. `npm run eval:quick` sends your version to 20 real channels for one minute, and says whether anything is clearly wrong
    today. It only sees ads at the start of a stream. Do not skip it because the first three passed: Twitch changes.
 5. `npm run eval:live` compares both versions on real channels, in the middle of a stream too. It takes 10 to 25 minutes, so run

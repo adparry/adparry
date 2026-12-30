@@ -24,9 +24,9 @@ const isReplay = positionals[0] === 'replay';
 const oldVersion = values.old ?? lastRelease();
 const newVersion = values.new ?? root;
 
-// Recordings that are part of the project, and those made on this computer.
+// Recordings stay on the computer that made them: they are not part of the repository.
 function recordings() {
-  const folders = [path.join(root, 'eval', 'recordings'), path.join(root, 'dist', 'recordings'), values.recordings].filter(Boolean);
+  const folders = [path.join(root, 'dist', 'recordings'), values.recordings].filter(Boolean);
   const found = require('./record.js').loadRecordings(folders);
   return [...new Map(found.map((one) => [one.name, one])).values()];
 }
