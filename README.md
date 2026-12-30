@@ -65,8 +65,8 @@ Use only one Twitch ad blocker at a time. They all change the same part of the p
   then counts both as the same ad break.
 - Some channels run ad breaks that Twitch puts in every copy of the stream for the first 20 to 30 seconds. If Twitch shows
   the stream in a small player next to the ad, AdParry plays that one in the big player. If not, it plays Twitch's own
-  recording of the stream, which is a little behind: you see up to half a minute again, and can stay that far behind the
-  chat until you reload the page. Not every channel has a recording, and without one the ad plays.
+  recording of the stream, which is a little behind: you see up to half a minute again, and are that far behind the chat
+  afterwards. The player catches up slowly, or at once when you reload the page. Not every channel has a recording, and without one the ad plays.
 
 ## Saw an ad?
 
