@@ -2,9 +2,10 @@
 // Copyright (C) 2026 Grene98 and AdParry contributors
 // The same question as in device.js, but with one session per channel and nothing beside it. So no other session can have
 // taken the ad in its place.
-//   node eval/alone.js [--minutes 15] [--channels 40]
+//   node eval/alone.js [--minutes 15] [--channels 40] [--ps4]
 // The channels are shared out over the ways to send a device id: none, X-Device-Id with a new one or with one that is kept
-// from run to run, Device-ID as in Twitch's own player, and both headers.
+// from run to run, Device-ID as in Twitch's own player, and both headers. With --ps4 it asks the same about the kind of session
+// that AdParry keeps ready.
 'use strict';
 const { mkdirSync, appendFileSync, readFileSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
@@ -13,7 +14,7 @@ const { findChannels, readPlaylist } = require('./live.js');
 const { open, kind } = require('./leaks.js');
 
 const option = { type: 'string' };
-const { values } = parseArgs({ options: { minutes: option, channels: option, out: option } });
+const { values } = parseArgs({ options: { minutes: option, channels: option, out: option, ps4: { type: 'boolean' } } });
 const MINUTES = Number(values.minutes ?? 15);
 const CHANNELS = Number(values.channels ?? 40);
 const OUT = values.out ?? path.join(__dirname, '../dist/leaks');
@@ -36,7 +37,7 @@ function kept() {
   }
 }
 const keptId = kept();
-const SORTS = {
+const ID_SORTS = {
   'no id': () => ({}),
   'X-Device-Id, new': () => ({ device: id() }),
   'X-Device-Id, kept': () => ({ device: keptId.id }),
@@ -46,6 +47,14 @@ const SORTS = {
     return { device: one, deviceId: one };
   },
 };
+const SORTS = values.ps4
+  ? {
+      'ps4, no id': () => kind('ps4', 'site'),
+      'ps4, new id': () => ({ ...kind('ps4', 'site'), device: id() }),
+      'web, no id': () => kind('web', 'site'), // shows how many ads there are to be had
+      'web, kept id': () => ({ ...kind('web', 'site'), device: keptId.id }),
+    }
+  : ID_SORTS;
 const names = Object.keys(SORTS);
 
 async function watch(login, name, until) {

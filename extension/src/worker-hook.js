@@ -76,9 +76,9 @@ function createWorkerHook(options) {
 
   const randomId = () => crypto.randomUUID().replaceAll('-', '');
 
-  // Twitch gave no ads to a session whose token was asked for with this header (30 Dec 2026: no ads on 20 channels in 20
-  // minutes, and ads on 9 of 10 channels without it). Why is not known: a new device alone does get ads in Twitch's own
-  // player, which sends its id as Device-ID. Each session gets an id of its own. It is never the viewer's.
+  // Twitch gave no ads to a session whose token holds a made-up device id (30 Dec 2026: none on 52 channels, and ads on 17 of
+  // 18 channels without an id). Why is not known: Twitch's own player sends an id too, and gets ads. Each session gets an
+  // id of its own. It is never the viewer's.
   async function openSession(player, { playerType, platform }) {
     const answer = await request('https://gql.twitch.tv/gql', {
       method: 'POST',
