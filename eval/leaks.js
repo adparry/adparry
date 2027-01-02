@@ -95,7 +95,7 @@ async function read(session, zero = Date.now()) {
     const text = await response.text();
     for (const line of text.split(/\r?\n/)) {
       const name = RANGE.exec(line)?.[1];
-      if (!name || name === 'twitch-session' || name === 'twitch-stream-source' || name === 'twitch-assignment') continue;
+      if (!name || name === 'twitch-ad-quartile' || name === 'twitch-session' || name === 'twitch-stream-source' || name === 'twitch-assignment') continue;
       const attributes = Object.fromEntries([...line.slice(17).matchAll(/([A-Z0-9-]+)=("[^"]*"|[^,]*)/g)].filter(([, key, value]) => !/:\/\//.test(value) && !/TOKEN|SESSION|TRACKING|DEVICE|USER/.test(key)).map(([, key, value]) => [key, value.replaceAll('"', '').slice(0, 80)]));
       if (!session.ads.has(attributes.ID)) session.ads.set(attributes.ID, { t: (now - zero) / 1000, hasAddress: /:\/\//.test(line), ...attributes });
     }
@@ -208,7 +208,7 @@ async function watch(login, until) {
       since.over = seen && !seen.inAd ? since.over + 1 : 0;
       if (since.over >= 5 || t > 480) {
         since.ended = true;
-        const brief = ({ name, problem, rights: allowed, states, ads, heights, ahead, sameHost }) => ({ name, problem, rights: allowed, heights, ahead, sameHost, states, ads: [...ads.values()].slice(0, 12) });
+        const brief = ({ name, problem, rights: allowed, states, ads, heights, ahead, sameHost }) => ({ name, problem, rights: allowed, heights, ahead, sameHost, states, ads: [...ads.values()].slice(-20) });
         const wide = since.wide ? (await since.wide).map(brief) : null;
         const entry = { login, seconds: Math.round(t), leaked: since.leaked, own: brief(own), waiting: waiting.map(brief), idle: idle.map((one, i) => ({ stage: STAGES[i], ...brief(one) })), cold: brief(cold), wide };
         tell('break', entry);
